@@ -174,3 +174,59 @@ describe('AdminUsersPage', () => {
     expect(callsTo('GET', USERS_PATH)).toHaveLength(0)
   })
 })
+
+describe('AdminUsersPage の送信条件', () => {
+  test('cq-023 C2: ユーザー ID が空なら作成の POST を送らず、入力の誤りを出す', async () => {
+    gw.respond('POST', USERS_PATH, {
+      ok: true,
+      value: { username: 'carol', role: 'user', display_name: 'carol' },
+    })
+    renderPage()
+    await waitFor(() => expect(screen.getByText(/Bob（bob）/)).toBeInTheDocument())
+
+    await userEvent.type(screen.getByLabelText('新規パスワード'), 'Abcd12345678')
+    await userEvent.click(screen.getByRole('button', { name: '追加' }))
+
+    expect(callsTo('POST', USERS_PATH)).toHaveLength(0)
+    expect(await screen.findByText('ユーザーIDと12〜20文字のパスワードを入力してください')).toBeInTheDocument()
+
+    // 対照: 同じ入口で ID を入れれば送る
+    await userEvent.type(screen.getByLabelText('新規ユーザーID'), 'carol')
+    await userEvent.click(screen.getByRole('button', { name: '追加' }))
+
+    await waitFor(() =>
+      expect(callsTo('POST', USERS_PATH)).toEqual([
+        { method: 'POST', path: USERS_PATH, body: expect.objectContaining({ username: 'carol' }) },
+      ]),
+    )
+  })
+
+  test('cq-024 C2: ロール変更は今の role の反対を送る（user → admin、admin → user）', async () => {
+    gw.respond('GET', USERS_PATH, {
+      ok: true,
+      value: {
+        users: [
+          { username: 'admin', role: 'admin', display_name: 'Admin' },
+          { username: 'bob', role: 'user', display_name: 'Bob' },
+          { username: 'carol', role: 'admin', display_name: 'Carol' },
+        ],
+      },
+    })
+    gw.respond('PATCH', userPath('bob'), { ok: true, value: { username: 'bob', role: 'admin', display_name: 'Bob' } })
+    gw.respond('PATCH', userPath('carol'), { ok: true, value: { username: 'carol', role: 'user', display_name: 'Carol' } })
+    renderPage()
+    await waitFor(() => expect(screen.getByText(/Carol（carol）/)).toBeInTheDocument())
+
+    await userEvent.click(screen.getByLabelText('bob のロールを変更'))
+    await userEvent.click(screen.getByLabelText('carol のロールを変更'))
+
+    await waitFor(() => {
+      expect(callsTo('PATCH', userPath('bob'))).toEqual([
+        { method: 'PATCH', path: userPath('bob'), body: { role: 'admin' } },
+      ])
+      expect(callsTo('PATCH', userPath('carol'))).toEqual([
+        { method: 'PATCH', path: userPath('carol'), body: { role: 'user' } },
+      ])
+    })
+  })
+})
