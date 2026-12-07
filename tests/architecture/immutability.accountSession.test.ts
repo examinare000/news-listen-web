@@ -52,6 +52,18 @@ function makeAccount(overrides: Partial<AccountSessionDeps> = {}) {
   return createAccountSession(deps)
 }
 
+// logout は後始末の完了を待たないので、1 周まわして lastCleanup に結果が記録されるのを待つ。
+async function logoutAndSettle(account: ReturnType<typeof makeAccount>) {
+  await account.logout()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+}
+
+const failingServiceWorkerCleanup = () => ({
+  deleteAudio: () => Promise.resolve(),
+  clearServiceWorkerCaches: () => Promise.reject(new Error('sw')),
+  clearSubjectSettings: () => undefined,
+})
+
 describe('web-check-06 session(): 戻り値は凍結済みで、書き換えは TypeError', () => {
   test('生成直後（resolving）の session の property へ代入すると TypeError で、次の session() は同じ値', () => {
     const account = makeAccount()
@@ -106,6 +118,62 @@ describe('web-check-06 lastCleanup(): 戻り値は凍結済みで、書き換え
     }).toThrow(TypeError)
 
     expect(account.lastCleanup()).toEqual({ ok: false, incomplete: ['serviceWorkerCaches'] })
+  })
+})
+
+describe('web-acceptance-03/finding-01 ctr-02-lastCleanup-b: lastCleanup() は呼ぶたびに新しい凍結済みの object を返す', () => {
+  test('ctr-02-lastCleanup-b: 未完了の結果は、2 回の読みが内容は等しく、object も incomplete の配列も別の凍結済みの値', async () => {
+    const account = makeAccount({
+      initialSession: { kind: 'authenticated', user: USER },
+      cleanupSteps: failingServiceWorkerCleanup,
+    })
+    await logoutAndSettle(account)
+
+    const first = account.lastCleanup()
+    const second = account.lastCleanup()
+
+    expect(first).toEqual({ ok: false, incomplete: ['serviceWorkerCaches'] })
+    expect(second).toEqual(first)
+    expect(second).not.toBe(first)
+    if (first === null || first.ok || second === null || second.ok) throw new Error('未完了の結果になっていない')
+    expect(second.incomplete).not.toBe(first.incomplete)
+    for (const value of [first, first.incomplete, second, second.incomplete]) {
+      expect(Object.isFrozen(value)).toBe(true)
+    }
+  })
+
+  test('ctr-02-lastCleanup-b: 全手順が成功した結果も、2 回の読みは別の凍結済みの object', async () => {
+    const account = makeAccount({ initialSession: { kind: 'authenticated', user: USER } })
+    await logoutAndSettle(account)
+
+    const first = account.lastCleanup()
+    const second = account.lastCleanup()
+
+    expect(first).toEqual({ ok: true })
+    expect(second).toEqual({ ok: true })
+    expect(second).not.toBe(first)
+    expect(Object.isFrozen(first)).toBe(true)
+    expect(Object.isFrozen(second)).toBe(true)
+  })
+
+  test('ctr-02-lastCleanup-b: 後始末が 1 回も終わっていなければ、2 回とも null', () => {
+    const account = makeAccount()
+
+    expect(account.lastCleanup()).toBeNull()
+    expect(account.lastCleanup()).toBeNull()
+  })
+
+  test('ctr-02-lastCleanup-a: 全手順が成功した結果は凍結済みで、ok への代入は TypeError', async () => {
+    const account = makeAccount({ initialSession: { kind: 'authenticated', user: USER } })
+    await logoutAndSettle(account)
+    const result = account.lastCleanup()
+
+    expect(Object.isFrozen(result)).toBe(true)
+    expect(() => {
+      ;(result as { ok: boolean }).ok = false
+    }).toThrow(TypeError)
+
+    expect(account.lastCleanup()).toEqual({ ok: true })
   })
 })
 
