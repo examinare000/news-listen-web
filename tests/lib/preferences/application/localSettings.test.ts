@@ -154,3 +154,24 @@ describe('createLocalSettings: clearSubjectScoped', () => {
     expect(storage.clears.count).toBe(1)
   })
 })
+
+describe('createLocalSettings: command の戻り値', () => {
+  test('cq-091 C1 — set は登録済みの記述子でも登録されていない記述子でも undefined を返す', () => {
+    const settings = build(createFakeStorage())
+
+    const registered: unknown = settings.set(theme, 'light')
+    const unregistered: unknown = settings.set({ ...theme, id: 'unregistered' }, 'light')
+
+    expect(settings.get(theme)).toBe('light')
+    expect(registered).toBeUndefined()
+    expect(unregistered).toBeUndefined()
+  })
+
+  test('cq-092 C1 — clearSubjectScoped は undefined を返す', () => {
+    const settings = build(createFakeStorage())
+
+    const returned: unknown = settings.clearSubjectScoped()
+
+    expect(returned).toBeUndefined()
+  })
+})
