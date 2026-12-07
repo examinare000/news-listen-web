@@ -51,7 +51,7 @@ export function AccountSection() {
   const supportsPasskey = usePasskeySupport()
   const router = useRouter()
 
-  const [displayName, setDisplayName] = useState(view.user?.displayName ?? '')
+  const [displayName, setDisplayName] = useState(view.subject?.displayName ?? '')
   const [profileMsg, setProfileMsg] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null)
 
   const [currentPassword, setCurrentPassword] = useState('')
@@ -321,7 +321,7 @@ export function AccountSection() {
         <div>
           <div className="settings-row-label">ログイン中</div>
           <div className="settings-row-desc">
-            {formatAuthUserLabel(view.user)}
+            {formatAuthUserLabel(view.subject)}
           </div>
         </div>
         <LogoutButton />
@@ -644,7 +644,7 @@ export function AccountSection() {
       )}
 
       {/* 管理者導線 */}
-      {isAdmin(view.user) && (
+      {isAdmin(view.subject) && (
         <>
           <div className="settings-row">
             <div>

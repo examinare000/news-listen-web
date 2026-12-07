@@ -187,7 +187,7 @@ export function PlaybackProvider({ children }: { children: React.ReactNode }) {
   // 音量は wiring の生成時に 1 回だけ読み、以後は変更を set で書くだけにする。
   // 送信の主体は認証の確定後だけ値を持つ。wiring は 1 回しか作らないので、最新の認証の種類を入れ物経由で渡す。
   const [sendingHolder] = useState(() => createSendingHolder())
-  sendingHolder.set(authView.kind === 'authenticated')
+  sendingHolder.set(authView.status === 'authenticated')
   const [wiring] = useState<Wiring | null>(() =>
     typeof window === 'undefined'
       ? null
@@ -215,7 +215,7 @@ export function PlaybackProvider({ children }: { children: React.ReactNode }) {
   }, [wiring, registerSubjectLeaveStep])
 
   // 認証の確定（起動・再確立・直接交代）で未送信を送る。
-  const authenticatedUser = authView.kind === 'authenticated' ? currentUserId() : null
+  const authenticatedUser = authView.status === 'authenticated' ? currentUserId() : null
   useEffect(() => {
     if (wiring === null || authenticatedUser === null) return
     void wiring.outbox.flush()

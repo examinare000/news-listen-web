@@ -2,21 +2,19 @@ import { describe, test, expect, beforeEach, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import React from 'react'
 import { SidebarAccount } from '@/components/ui/SidebarAccount'
-import type { AuthSessionUser } from '@/lib/account/domain/authSession'
+import type { AuthView } from '@/lib/account/application/readModels'
 
 // ログアウトの押下挙動（呼び出し回数・disabled・二重押下防止）は
 // LogoutButton.test.tsx で検証する。本ファイルは表示ゲートと表示内容に集中する。
 const mockLogout = vi.fn()
 
-const MOCK_USER_AUTHENTICATED: AuthSessionUser = {
-  userId: 'u-alice',
+const MOCK_USER_AUTHENTICATED: NonNullable<AuthView['subject']> = {
   username: 'alice',
   role: 'user',
   displayName: 'Alice',
 }
 
-const MOCK_USER_ADMIN: AuthSessionUser = {
-  userId: 'u-admin-bob',
+const MOCK_USER_ADMIN: NonNullable<AuthView['subject']> = {
   username: 'admin-bob',
   role: 'admin',
   displayName: 'Bob Admin',
@@ -48,7 +46,7 @@ describe('SidebarAccount', () => {
   // 認証済み状態（status === 'authenticated' && user が存在）
   // ──────────────────────────────────────────────────
   test('authenticated + user → displays user label and logout button', async () => {
-    await mockUseAuth({ view: { kind: 'authenticated', user: MOCK_USER_AUTHENTICATED } })
+    await mockUseAuth({ view: { status: 'authenticated', subject: MOCK_USER_AUTHENTICATED } })
 
     render(<SidebarAccount />)
 
@@ -59,7 +57,7 @@ describe('SidebarAccount', () => {
   })
 
   test('authenticated + admin user → displays admin user label', async () => {
-    await mockUseAuth({ view: { kind: 'authenticated', user: MOCK_USER_ADMIN } })
+    await mockUseAuth({ view: { status: 'authenticated', subject: MOCK_USER_ADMIN } })
 
     render(<SidebarAccount />)
 
@@ -70,7 +68,7 @@ describe('SidebarAccount', () => {
   // 未認証状態（status === 'unauthenticated'）→ 何も描画しない
   // ──────────────────────────────────────────────────
   test('unauthenticated → renders nothing (null)', async () => {
-    await mockUseAuth({ view: { kind: 'anonymous', user: null } })
+    await mockUseAuth({ view: { status: 'anonymous', subject: null } })
 
     const { container } = render(<SidebarAccount />)
 
@@ -81,7 +79,7 @@ describe('SidebarAccount', () => {
   // ローディング中状態（status === 'unknown'）→ 何も描画しない
   // ──────────────────────────────────────────────────
   test('unknown (loading) → renders nothing (null)', async () => {
-    await mockUseAuth({ view: { kind: 'resolving', user: null } })
+    await mockUseAuth({ view: { status: 'resolving', subject: null } })
 
     const { container } = render(<SidebarAccount />)
 

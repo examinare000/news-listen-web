@@ -1,6 +1,6 @@
 import { describe, test, expect } from 'vitest'
 import { formatDuration, formatDate, formatRelativeTime, formatAuthUserLabel, formatRetryAfter, formatBytes } from '@/lib/presentation/format'
-import type { AuthSessionUser } from '@/lib/account/domain/authSession'
+import type { Subject } from '@/lib/account/domain/subject'
 
 // ==========================================================
 // formatDuration(seconds: number): string
@@ -212,12 +212,12 @@ describe('formatRelativeTime', () => {
 })
 
 // ==========================================================
-// formatAuthUserLabel(user: AuthSessionUser | null): string
+// formatAuthUserLabel(user: Subject | null): string
 // ユーザー認証ラベルの表示形式を共通化。AccountSection と SidebarAccount で流用。
 // ==========================================================
 describe('formatAuthUserLabel', () => {
   test('Given authenticated user, returns formatted label "displayName（username / role）"', () => {
-    const user: AuthSessionUser = {
+    const user: Subject = {
       userId: 'u-taro',
       username: 'taro',
       role: 'user',
@@ -227,7 +227,7 @@ describe('formatAuthUserLabel', () => {
   })
 
   test('Given admin user, returns formatted label with admin role', () => {
-    const user: AuthSessionUser = {
+    const user: Subject = {
       userId: 'u-admin-alice',
       username: 'admin-alice',
       role: 'admin',

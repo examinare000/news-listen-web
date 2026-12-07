@@ -17,7 +17,7 @@ const mockLogout = vi.fn()
 const mockRefreshMe = vi.fn()
 vi.mock('@/contexts/AuthProvider', () => ({
   useAuth: vi.fn(() => ({
-    view: { kind: 'authenticated', user: { username: 'alice', role: 'user' as const, displayName: 'Alice' } },
+    view: { status: 'authenticated', subject: { username: 'alice', role: 'user' as const, displayName: 'Alice' } },
     logout: mockLogout,
     refreshMe: mockRefreshMe,
     loginWithPasskey: vi.fn(),

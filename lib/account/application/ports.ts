@@ -1,4 +1,4 @@
-import type { AuthSessionUser } from '@/lib/account/domain/authSession'
+import type { Subject } from '@/lib/account/domain/subject'
 import type { ApiFailure } from '@/lib/shared/apiFailure'
 import type { Result } from '@/lib/shared/result'
 import type { PasskeyRow, SessionRow } from './readModels'
@@ -10,7 +10,7 @@ export interface PasskeyChallenge {
 
 export interface PasskeyLogin {
   readonly token: string
-  readonly user: AuthSessionUser
+  readonly user: Subject
 }
 
 export interface RegisterForm {
@@ -21,9 +21,9 @@ export interface RegisterForm {
 }
 
 export interface AccountGateway {
-  getMe(): Promise<Result<AuthSessionUser, ApiFailure>>
-  login(username: string, password: string): Promise<Result<AuthSessionUser, ApiFailure>>
-  register(form: RegisterForm): Promise<Result<AuthSessionUser, ApiFailure>>
+  getMe(): Promise<Result<Subject, ApiFailure>>
+  login(username: string, password: string): Promise<Result<Subject, ApiFailure>>
+  register(form: RegisterForm): Promise<Result<Subject, ApiFailure>>
   logout(): Promise<Result<void, ApiFailure>>
   getPasskeyRegisterOptions(): Promise<Result<PasskeyChallenge, ApiFailure>>
   getPasskeyLoginOptions(): Promise<Result<PasskeyChallenge, ApiFailure>>

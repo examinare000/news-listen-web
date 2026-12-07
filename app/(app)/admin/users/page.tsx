@@ -187,12 +187,12 @@ function AdminUsersPanel() {
                 <div style={{ display: 'flex', gap: 8 }}>
                   {/* 自分自身のロール変更・削除はさせない（自己ロックアウト防止。サーバー側でも
                       最後の admin は 409 で保護される） */}
-                  {canChangeRole(view.user, u) && (
+                  {canChangeRole(view.subject, u) && (
                     <button className="btn btn-ghost" onClick={() => handleToggleRole(u)} aria-label={`${u.username} のロールを変更`}>
                       {isAdmin(u) ? 'user へ' : 'admin へ'}
                     </button>
                   )}
-                  {canDelete(view.user, u) && (
+                  {canDelete(view.subject, u) && (
                     <button className="btn btn-ghost" onClick={() => handleDelete(u.username)} aria-label={`${u.username} を削除`}>
                       削除
                     </button>

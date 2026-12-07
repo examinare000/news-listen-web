@@ -49,7 +49,7 @@ function callsTo(method: string, path: string) {
 
 function Consumer() {
   const { view, refreshMe } = useAuth()
-  const status = view.kind === 'authenticated' ? 'authenticated' : view.kind === 'anonymous' ? 'unauthenticated' : 'unknown'
+  const status = view.status === 'authenticated' ? 'authenticated' : view.status === 'anonymous' ? 'unauthenticated' : 'unknown'
   const [cleanup, setCleanup] = useState('')
   return (
     <div>
@@ -220,7 +220,7 @@ describe('AuthProvider expire via ApiClientProvider (verifies: web-contract-18, 
 
   function Prober() {
     const { view, login } = useAuth()
-    const status = view.kind === 'authenticated' ? 'authenticated' : view.kind === 'anonymous' ? 'unauthenticated' : 'unknown'
+    const status = view.status === 'authenticated' ? 'authenticated' : view.status === 'anonymous' ? 'unauthenticated' : 'unknown'
     const client = useApiClient()
     const [loginFailure, setLoginFailure] = useState('')
     return (
