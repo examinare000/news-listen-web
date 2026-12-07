@@ -173,3 +173,59 @@ describe('web-dec-205 clearAfterLeave: 離脱した主体の設定を消し、�
     expect(c.sets).toEqual([])
   })
 })
+
+describe('forget・clearAfterLeave: 戻り値と、写した主体でない主体が現在のとき', () => {
+  /** u-1 の値（1.25）を写した直後の状態。写しで起きた set の記録は消してある。 */
+  async function copiedForU1() {
+    const local = makeLocal()
+    const speed = createSubjectSpeedCopy({
+      queries: { getServerPreferences: () => Promise.resolve(serverSpeed(1.25)) },
+      local: local.port,
+    })
+    await speed.copy(() => ({ userId: 'u-1' }))
+    local.sets.length = 0
+    return { local, speed }
+  }
+
+  test('cq-094 C1 — forget は undefined を返す', async () => {
+    const { speed } = await copiedForU1()
+
+    const returned: unknown = speed.forget()
+
+    expect(returned).toBeUndefined()
+  })
+
+  test('cq-095 C1 — clearAfterLeave は値を戻す枝でも戻さない枝でも undefined を返す', async () => {
+    const restoring = await copiedForU1()
+    const keeping = makeLocal()
+    const notCopied = createSubjectSpeedCopy({
+      queries: { getServerPreferences: () => Promise.resolve(serverSpeed(1.25)) },
+      local: keeping.port,
+    })
+
+    const restored: unknown = restoring.speed.clearAfterLeave('u-0', 'u-1')
+    const cleared: unknown = notCopied.clearAfterLeave('u-0', 'u-1')
+
+    expect(restoring.local.sets.at(-1)).toEqual({ id: defaultPlaybackSpeed.id, value: 1.25 })
+    expect(keeping.sets).toEqual([])
+    expect(restored).toBeUndefined()
+    expect(cleared).toBeUndefined()
+  })
+
+  test('cq-095 C5 — 写した主体と違う主体が現在なら clear だけして値を戻さず、写した主体が現在なら戻す', async () => {
+    const other = await copiedForU1()
+
+    other.speed.clearAfterLeave('u-0', 'u-2')
+
+    expect(other.local.clears()).toBe(1)
+    expect(other.local.sets).toEqual([])
+    expect(other.local.value()).toBe(defaultPlaybackSpeed.default)
+
+    // 対照: 同じ入口で写した主体が現在なら戻す。
+    const same = await copiedForU1()
+
+    same.speed.clearAfterLeave('u-0', 'u-1')
+
+    expect(same.local.sets).toEqual([{ id: defaultPlaybackSpeed.id, value: 1.25 }])
+  })
+})
