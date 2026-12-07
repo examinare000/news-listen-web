@@ -8,7 +8,7 @@ import {
   type AuthSession,
 } from '@/lib/account/domain/authSession'
 import { subjectOf, type Subject } from '@/lib/account/domain/subject'
-import { createSubjectCleanup, type SubjectCleanupSteps } from '@/lib/account/application/subjectCleanup'
+import { createSubjectCleanup, type CleanupResult, type SubjectCleanupSteps } from '@/lib/account/application/subjectCleanup'
 import { authView, type AuthView } from '@/lib/account/application/readModels'
 import { loginWithPasskey as passkeyLogin } from '@/lib/account/application/passkey'
 import type { AccountGateway, RegisterForm, WebAuthnPort } from '@/lib/account/application/ports'
@@ -61,6 +61,11 @@ export interface AccountSessionQueries {
   /** 確定した主体の user_id。通信断（unavailable）では直前の主体を保つ（web-dec-80）。 */
   readonly currentUserId: () => string | null
   readonly subscribe: (listener: () => void) => () => void
+  /**
+   * 最後に終わった主体離脱の後始末の結果。まだ 1 回も終わっていなければ null（web-dec-216）。
+   * 主体がいない 401 の SW キャッシュ消去は含まない（結果は resolveSession の戻り値）。
+   */
+  readonly lastCleanup: () => CleanupResult | null
 }
 
 // getMe の失敗を事象に分類する（web-dec-67）。401 だけが未認証で、それ以外は一時障害。
@@ -98,6 +103,7 @@ export function createAccountSession(deps: AccountSessionDeps): AccountSessionCo
   // 主体は session の外で持つ: unavailable をまたいで A を保つ必要があり、session からは導けない（web-dec-80）。
   let lastSubject: Pick<Subject, 'userId'> | null =
     deps.initialSession?.kind === 'authenticated' ? identityOf(deps.initialSession.user) : null
+  let lastCleanupResult: CleanupResult | null = null
   // 起動時の回収は最初の確定事象で 1 回だけ（shared-leave-08・09）。
   let reclaimed = false
   let leaveStep: (() => void | Promise<void>) | null = null
@@ -133,11 +139,15 @@ export function createAccountSession(deps: AccountSessionDeps): AccountSessionCo
   }
 
   // 手順の組立ては呼出時に行う（render の間に store を作らない）。
-  const cleanup = (subject: Pick<Subject, 'userId'>, options: { readonly audio: boolean }) =>
+  // 結果の記録はここだけで行う（呼出元が待たなくても残る）。並行時は終わった順で後の結果が残る。
+  const cleanup = (subject: Pick<Subject, 'userId'>, options: { readonly audio: boolean }): Promise<CleanupResult> =>
     createSubjectCleanup({
       ...deps.cleanupSteps(subject, currentUserId),
       stopPlayback: () => leaveStep?.(),
-    })(subject, options)
+    })(subject, options).then((result) => {
+      lastCleanupResult = result
+      return result
+    })
 
   // 最初の確定事象でだけ回収を始める。フラグは同期に立てる（resolveSession が並行しても 2 回走らない）。
   // 失敗は無視する: 回収は次回起動でも収束し、状態遷移と RefreshMeResult に影響しない。
@@ -202,7 +212,7 @@ export function createAccountSession(deps: AccountSessionDeps): AccountSessionCo
   }
 
   // Provider 経由の任意 API の unauthorized。authenticated のときだけ未認証へ移り、後始末を 1 回走らせる。
-  // それ以外の状態では何も動かさない（ログイン失敗の 401 など。shared-leave-05）。結果は捨てる。
+  // それ以外の状態では何も動かさない（ログイン失敗の 401 など。shared-leave-05）。後始末は待たない。
   const expire = (): void => {
     if (session.kind !== 'authenticated') return
     dispatch({ type: 'expired' })
@@ -265,7 +275,7 @@ export function createAccountSession(deps: AccountSessionDeps): AccountSessionCo
     lastSubject = null
     speed.forget()
     dispatch({ type: 'loggedOut' })
-    // 後始末の完了は待たず、結果（CleanupIncomplete）も捨てる。端末全体の音声消去は残さない（§6.3 性質 1）。
+    // 後始末の完了は待たない（結果は lastCleanup で読む）。端末全体の音声消去は残さない（§6.3 性質 1）。
     void cleanup(previous, { audio: true })
   }
 
@@ -282,5 +292,6 @@ export function createAccountSession(deps: AccountSessionDeps): AccountSessionCo
     view,
     currentUserId,
     subscribe,
+    lastCleanup: () => lastCleanupResult,
   }
 }

@@ -38,10 +38,12 @@ const flush = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 
 
 function deferred<T = void>() {
   let resolve!: (value: T) => void
-  const promise = new Promise<T>((res) => {
+  let reject!: (reason: unknown) => void
+  const promise = new Promise<T>((res, rej) => {
     resolve = res
+    reject = rej
   })
-  return { promise, resolve }
+  return { promise, resolve, reject }
 }
 
 function makeHarness(initialSession?: AuthSession) {
@@ -570,6 +572,141 @@ describe('決定 23 logout: 通知の解除 → サーバー logout → ロー�
 
     expect(h.steps.deleteAudio).toHaveBeenCalledTimes(1)
     expect(h.steps.deleteAudio).toHaveBeenCalledWith('u-1')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// 後始末の結果の観測（lastCleanup）
+// ---------------------------------------------------------------------------
+describe('web-cmd-account-04 lastCleanup: logout は待たず、後始末が終わった結果を後から読める（shared-leave-04）', () => {
+  test('手順の 1 つが失敗する logout: 解決済みでも後始末が終わるまで null、終わると未完了の手順を返し、通知は増えない', async () => {
+    const h = makeHarness(authenticated('u-1'))
+    const stopGate = deferred()
+    h.stop.mockImplementation(() => stopGate.promise)
+    h.account.registerSubjectLeaveStep(h.stop)
+    h.steps.clearSubjectSettings.mockImplementation(() => Promise.reject(new Error('settings')))
+    const listener = vi.fn()
+    h.account.subscribe(listener)
+    let settled = false
+
+    void h.account.logout().then(() => {
+      settled = true
+    })
+    await flush()
+
+    expect(settled).toBe(true)
+    expect(h.account.lastCleanup()).toBeNull()
+
+    stopGate.resolve()
+    await flush()
+
+    expect(h.account.lastCleanup()).toEqual({ ok: false, incomplete: ['subjectSettings'] })
+    expect(h.steps.clearServiceWorkerCaches).toHaveBeenCalledTimes(1)
+    expect(listener).toHaveBeenCalledTimes(1)
+  })
+
+  test('次の後始末が終わると結果は置き換わる（失敗 → 全手順の成功）', async () => {
+    const h = makeHarness(authenticated('u-1'))
+    h.steps.clearSubjectSettings.mockImplementationOnce(() => Promise.reject(new Error('settings')))
+
+    await h.account.logout()
+    await flush()
+    expect(h.account.lastCleanup()).toEqual({ ok: false, incomplete: ['subjectSettings'] })
+
+    await h.account.login('alice', 'pw')
+    await h.account.logout()
+    await flush()
+    expect(h.account.lastCleanup()).toEqual({ ok: true })
+  })
+})
+
+describe('web-query-account-01 lastCleanup: 直接交代と失効の後始末の結果も読める', () => {
+  test('shared-dec-28: A → B の直接交代は B の確立が先で、A の後始末が終わると結果を返す', async () => {
+    const h = makeHarness(authenticated('u-a'))
+    const stopGate = deferred()
+    h.stop.mockImplementation(() => stopGate.promise)
+    h.account.registerSubjectLeaveStep(h.stop)
+    h.responders.login = () => Promise.resolve(okMe('u-b'))
+
+    await h.account.login('bob', 'pw')
+    await flush()
+
+    expect(h.account.currentUserId()).toBe('u-b')
+    expect(h.account.lastCleanup()).toBeNull()
+
+    stopGate.resolve()
+    await flush()
+
+    expect(h.account.lastCleanup()).toEqual({ ok: true })
+  })
+
+  test('同じ主体の再 login は後始末が無いので null のまま', async () => {
+    const h = makeHarness(authenticated('u-1'))
+
+    await h.account.login('alice', 'pw')
+    await flush()
+
+    expect(h.cleanupSteps).not.toHaveBeenCalled()
+    expect(h.account.lastCleanup()).toBeNull()
+  })
+
+  test('expire は同期区間では null で、後始末が終わると結果を返す', async () => {
+    const h = makeHarness(authenticated('u-1'))
+    h.steps.clearServiceWorkerCaches.mockImplementation(() => Promise.reject(new Error('sw')))
+
+    h.account.expire()
+    expect(h.account.lastCleanup()).toBeNull()
+    await flush()
+
+    expect(h.account.lastCleanup()).toEqual({ ok: false, incomplete: ['serviceWorkerCaches'] })
+  })
+
+  test('主体がいる 401 の resolveSession は、戻り値の incomplete と同じ後始末の結果を返す', async () => {
+    const h = makeHarness(authenticated('u-1'))
+    h.steps.clearSubjectSettings.mockImplementation(() => Promise.reject(new Error('settings')))
+    h.responders.getMe = () => Promise.resolve({ ok: false, failure: { kind: 'unauthorized' } })
+
+    await expect(h.account.resolveSession()).resolves.toEqual({ cleanup: 'incomplete' })
+
+    expect(h.account.lastCleanup()).toEqual({ ok: false, incomplete: ['subjectSettings'] })
+  })
+
+  test('主体がいない 401 は、SW キャッシュの消去が成功しても失敗しても null のまま', async () => {
+    const succeeding = makeHarness()
+    succeeding.responders.getMe = () => Promise.resolve({ ok: false, failure: { kind: 'unauthorized' } })
+    const rejecting = makeHarness()
+    rejecting.responders.getMe = () => Promise.resolve({ ok: false, failure: { kind: 'unauthorized' } })
+    rejecting.steps.clearServiceWorkerCaches.mockImplementation(() => Promise.reject(new Error('sw')))
+
+    await expect(succeeding.account.resolveSession()).resolves.toEqual({ cleanup: 'done' })
+    await expect(rejecting.account.resolveSession()).resolves.toEqual({ cleanup: 'incomplete' })
+    await flush()
+
+    expect(succeeding.account.lastCleanup()).toBeNull()
+    expect(rejecting.account.lastCleanup()).toBeNull()
+  })
+
+  test('並行する後始末は、開始順でなく後に終わった方の結果を返す', async () => {
+    const h = makeHarness(authenticated('u-a'))
+    const firstGate = deferred()
+    const secondGate = deferred()
+    h.stop.mockImplementationOnce(() => firstGate.promise).mockImplementationOnce(() => secondGate.promise)
+    h.account.registerSubjectLeaveStep(h.stop)
+    h.responders.login = () => Promise.resolve(okMe('u-b'))
+
+    await h.account.login('bob', 'pw')
+    await h.account.logout()
+    await flush()
+    expect(h.stop).toHaveBeenCalledTimes(2)
+    expect(h.account.lastCleanup()).toBeNull()
+
+    secondGate.resolve()
+    await flush()
+    expect(h.account.lastCleanup()).toEqual({ ok: true })
+
+    firstGate.reject(new Error('stop'))
+    await flush()
+    expect(h.account.lastCleanup()).toEqual({ ok: false, incomplete: ['playback'] })
   })
 })
 
