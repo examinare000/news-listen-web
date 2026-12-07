@@ -383,3 +383,149 @@ describe('AdminFeaturedSitesPage', () => {
     })
   })
 })
+
+describe('AdminFeaturedSitesPage の送信条件', () => {
+  const REQUIRED = 'サイト名と URL を入力してください'
+
+  // rss・third への PUT を、resolve を呼ぶまで未解決にする
+  function holdReorderPuts() {
+    let resolve: (value: Result<unknown, ApiFailure>) => void = () => {}
+    const pending = new Promise<Result<unknown, ApiFailure>>((r) => {
+      resolve = r
+    })
+    gw.respondWith('PUT', sitePath('rss'), () => pending)
+    gw.respondWith('PUT', sitePath('third'), () => pending)
+    return () => resolve({ ok: true, value: {} })
+  }
+
+  test.each([
+    ['サイト名だけ空', '', 'https://newsite.com'],
+    ['URL だけ空', 'New Site', ''],
+    ['両方空', '', ''],
+  ])('cq-028 C2: %s なら作成の POST を送らず、入力の誤りを出す', async (_label, name, url) => {
+    gw.respond('POST', SITES_PATH, { ok: true, value: { id: 'new', name: 'New Site', url: 'https://newsite.com' } })
+    renderPage()
+    await waitFor(() => expect(screen.getByText('Hacker News')).toBeInTheDocument())
+
+    if (name) await userEvent.type(screen.getByLabelText('サイト名'), name)
+    if (url) await userEvent.type(screen.getByLabelText('URL'), url)
+    await userEvent.click(screen.getByRole('button', { name: '追加' }))
+
+    expect(callsTo('POST', SITES_PATH)).toHaveLength(0)
+    expect(await screen.findByText(REQUIRED)).toBeInTheDocument()
+
+    // 対照: 同じ入口で両方を入れれば送る
+    await userEvent.clear(screen.getByLabelText('サイト名'))
+    await userEvent.type(screen.getByLabelText('サイト名'), 'New Site')
+    await userEvent.clear(screen.getByLabelText('URL'))
+    await userEvent.type(screen.getByLabelText('URL'), 'https://newsite.com')
+    await userEvent.click(screen.getByRole('button', { name: '追加' }))
+
+    await waitFor(() =>
+      expect(callsTo('POST', SITES_PATH)).toEqual([
+        {
+          method: 'POST',
+          path: SITES_PATH,
+          body: expect.objectContaining({ name: 'New Site', url: 'https://newsite.com' }),
+        },
+      ]),
+    )
+  })
+
+  test.each([
+    ['サイト名', 'Hacker News の名前', 'Hacker News'],
+    ['URL', 'Hacker News の URL', 'https://news.ycombinator.com'],
+  ])('cq-029 C3: 編集で %s を空にすると更新の PUT を送らず、入力の誤りを出す', async (_label, field, original) => {
+    gw.respond('PUT', sitePath('hn'), { ok: true, value: {} })
+    renderPage()
+    await waitFor(() => expect(screen.getByText('Hacker News')).toBeInTheDocument())
+    await userEvent.click(screen.getByRole('button', { name: 'Hacker News を編集' }))
+
+    await userEvent.clear(screen.getByLabelText(field))
+    await userEvent.click(screen.getByRole('button', { name: '保存' }))
+
+    expect(callsTo('PUT', sitePath('hn'))).toHaveLength(0)
+    expect(await screen.findByText(REQUIRED)).toBeInTheDocument()
+
+    // 対照: 同じ入口で値を戻せば送る
+    await userEvent.type(screen.getByLabelText(field), original)
+    await userEvent.click(screen.getByRole('button', { name: '保存' }))
+
+    await waitFor(() => expect(callsTo('PUT', sitePath('hn'))).toHaveLength(1))
+  })
+
+  test('cq-029 C4: 並べ替え中は保存ボタンが無効で更新の PUT を送らず、解決後に有効へ戻る', async () => {
+    const resolveReorder = holdReorderPuts()
+    gw.respond('PUT', sitePath('hn'), { ok: true, value: {} })
+    renderPage()
+    await waitFor(() => expect(screen.getByText('RSS Feed')).toBeInTheDocument())
+
+    await userEvent.click(screen.getByRole('button', { name: 'Hacker News を編集' }))
+    await userEvent.click(screen.getByRole('button', { name: 'RSS Feed を下へ移動' }))
+
+    await waitFor(() => expect(screen.getByRole('button', { name: '保存' })).toBeDisabled())
+    await userEvent.click(screen.getByRole('button', { name: '保存' }))
+    expect(callsTo('PUT', sitePath('hn'))).toHaveLength(0)
+
+    resolveReorder()
+
+    await waitFor(() => expect(screen.getByRole('button', { name: '保存' })).not.toBeDisabled())
+    await userEvent.click(screen.getByRole('button', { name: '保存' }))
+    await waitFor(() => expect(callsTo('PUT', sitePath('hn'))).toHaveLength(1))
+  })
+
+  test('cq-030 C1: 削除の DELETE は確認を確定してから送る', async () => {
+    gw.respond('DELETE', sitePath('hn'), { ok: true, value: { status: 'deleted', id: 'hn' } })
+    renderPage()
+    await waitFor(() => expect(screen.getByText('Hacker News')).toBeInTheDocument())
+
+    await userEvent.click(screen.getByRole('button', { name: 'Hacker News を削除' }))
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
+    expect(callsTo('DELETE', sitePath('hn'))).toHaveLength(0)
+
+    await userEvent.click(screen.getByRole('button', { name: '確認' }))
+
+    await waitFor(() =>
+      expect(callsTo('DELETE', sitePath('hn'))).toEqual([
+        { method: 'DELETE', path: sitePath('hn'), body: undefined },
+      ]),
+    )
+  })
+
+  test('cq-031 C6: 並べ替え中は上下ボタンがすべて無効で次の並べ替えを送らず、解決後に端以外が有効へ戻る', async () => {
+    const resolveReorder = holdReorderPuts()
+    gw.respond('PUT', sitePath('hn'), { ok: true, value: {} })
+    renderPage()
+    await waitFor(() => expect(screen.getByText('RSS Feed')).toBeInTheDocument())
+
+    const button = (name: string) => screen.getByRole('button', { name })
+    const inner = [
+      'Hacker News を下へ移動',
+      'RSS Feed を上へ移動',
+      'RSS Feed を下へ移動',
+      'Third Source を上へ移動',
+    ]
+    const edges = ['Hacker News を上へ移動', 'Third Source を下へ移動']
+    const puts = () => gw.calls.filter((c) => c.method === 'PUT')
+
+    await userEvent.click(button('RSS Feed を下へ移動'))
+
+    await waitFor(() => {
+      for (const name of [...inner, ...edges]) expect(button(name), name).toBeDisabled()
+    })
+    const afterFirst = puts()
+    expect(afterFirst).toEqual([
+      { method: 'PUT', path: sitePath('third'), body: expect.objectContaining({ order: 1 }) },
+    ])
+
+    await userEvent.click(button('Hacker News を下へ移動'))
+    expect(puts()).toEqual(afterFirst)
+
+    resolveReorder()
+
+    await waitFor(() => {
+      for (const name of inner) expect(button(name), name).not.toBeDisabled()
+    })
+    for (const name of edges) expect(button(name), name).toBeDisabled()
+  })
+})

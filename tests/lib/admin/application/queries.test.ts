@@ -148,3 +148,20 @@ describe('web-query-admin-04 失敗と reject', () => {
     if (first.ok && second.ok) expect(first.value).not.toBe(second.value)
   })
 })
+
+describe('ctr-02/admin 一覧の query は呼ぶたびに新しい値を作る', () => {
+  test.each(['listUsers', 'listInvites', 'listFeaturedSites'] as const)(
+    'ctr-02/admin: %s を 2 回呼ぶと、値が等しく別の配列を返す',
+    async (name) => {
+      const { gateway } = fakeGateway()
+      const queries = createAdminQueries({ gateway })
+
+      const first = await queries[name]()
+      const second = await queries[name]()
+
+      expect(first).toEqual(second)
+      expect(first.ok && second.ok).toBe(true)
+      if (first.ok && second.ok) expect(first.value).not.toBe(second.value)
+    },
+  )
+})
