@@ -430,6 +430,28 @@ describe('setDefaultPlaybackSpeed: 最新の要求の失敗で変更前の値へ
     expect(speed()).toBe(1.5)
   })
 
+  test.each<[string, PatchResult]>([
+    ['成功', OK],
+    ['API 失敗', { ok: false, failure: SERVER_FAILURE }],
+  ])('web-dec-212・web-dec-14: 先の要求が未決着のまま後の要求が失敗したら先の要求が書いた値へ戻し、その後の先の要求の %s では何も書かない', async (_label, firstOutcome) => {
+    const { gateway, localSettings, pending, speed, setValues } = harness({ [SPEED_ID]: 1.25 })
+    const commands = createPreferencesCommands({ gateway, localSettings })
+
+    const first = commands.setDefaultPlaybackSpeed(1.5)
+    const second = commands.setDefaultPlaybackSpeed(1.75)
+    pending[1].resolve({ ok: false, failure: SERVER_FAILURE })
+
+    expect((await second).ok).toBe(false)
+    expect(setValues()).toEqual([1.5, 1.75, 1.5])
+    expect(speed()).toBe(1.5)
+
+    pending[0].resolve(firstOutcome)
+
+    expect(await first).toEqual(STALE)
+    expect(setValues()).toEqual([1.5, 1.75, 1.5])
+    expect(speed()).toBe(1.5)
+  })
+
   test('web-dec-212: 最新の要求の成功は、端末への書込が新しい値の 1 回だけ', async () => {
     const { gateway, localSettings, pending, speed, setValues } = harness({ [SPEED_ID]: 1.25 })
     const commands = createPreferencesCommands({ gateway, localSettings })
