@@ -1,5 +1,5 @@
 import { describe, test, expect, beforeEach, vi } from 'vitest'
-import { render as rtlRender, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render as rtlRender, screen, waitFor, within } from '@testing-library/react'
 import type { RenderOptions } from '@testing-library/react'
 import type { ReactElement } from 'react'
 import { ApiClientProvider } from '@/contexts/ApiClientProvider'
@@ -143,5 +143,116 @@ describe('AdminInvitesPage', () => {
     await waitFor(() =>
       expect(gw.calls).toContainEqual({ method: 'DELETE', path: invitePath('inv1'), body: undefined }),
     )
+  })
+})
+
+describe('AdminInvitesPage の作成と失効の条件', () => {
+  test.each([
+    ['最大使用回数', '最大使用回数は1以上の整数で入力してください'],
+    ['有効期限（日数）', '有効期限（日数）は1以上の整数で入力してください'],
+  ])('cq-026 C2: %s が 0 なら作成の POST を送らず、入力の誤りを出す', async (label, message) => {
+    gw.respond('POST', INVITES_PATH, {
+      ok: true,
+      value: {
+        id: 'inv2',
+        code: 'NEWCODE',
+        invite_url: 'https://example.com/signup?invite=NEWCODE',
+        note: null,
+        max_uses: 1,
+        expires_at: null,
+        created_at: '2026-07-08T00:00:00Z',
+      },
+    })
+    renderPage()
+    await waitFor(() => expect(screen.getByText('for alice')).toBeInTheDocument())
+    const form = screen.getByRole('button', { name: '招待コードを作成' }).closest('form')
+    expect(form).not.toBeNull()
+
+    await userEvent.clear(screen.getByLabelText(label))
+    await userEvent.type(screen.getByLabelText(label), '0')
+    expect(screen.getByLabelText(label)).toHaveValue(0)
+    // ボタンの click は入力欄の min の制約で止まり page の検査へ届かないため、submit を直接起こす
+    fireEvent.submit(form!)
+
+    expect(callsTo('POST', INVITES_PATH)).toHaveLength(0)
+    expect(await screen.findByText(message)).toBeInTheDocument()
+
+    // 対照: 同じ入口で 2 欄とも空なら送る
+    await userEvent.clear(screen.getByLabelText('最大使用回数'))
+    await userEvent.clear(screen.getByLabelText('有効期限（日数）'))
+    fireEvent.submit(form!)
+
+    await waitFor(() => expect(callsTo('POST', INVITES_PATH)).toHaveLength(1))
+  })
+
+  test('cq-027 C1: 失効のボタンは active の行にだけ在る', async () => {
+    const invite = (id: string, note: string, status: string) => ({
+      id,
+      note,
+      created_by: 'admin',
+      max_uses: 1,
+      use_count: 0,
+      used_by: [],
+      expires_at: null,
+      revoked_at: null,
+      created_at: '2026-07-01T00:00:00Z',
+      status,
+    })
+    gw.respond('GET', INVITES_PATH, {
+      ok: true,
+      value: {
+        invites: [
+          invite('inv1', 'for alice', 'active'),
+          invite('inv-expired', 'expired one', 'expired'),
+          invite('inv-exhausted', 'exhausted one', 'exhausted'),
+          invite('inv-revoked', 'revoked one', 'revoked'),
+        ],
+      },
+    })
+    renderPage()
+    await waitFor(() => expect(screen.getByText('revoked one')).toBeInTheDocument())
+
+    const row = (note: string) => {
+      const li = screen.getByText(note).closest('li')
+      expect(li).not.toBeNull()
+      return within(li!)
+    }
+    expect(row('for alice').queryByRole('button', { name: /を失効/ })).toBeInTheDocument()
+    expect(row('expired one').queryByRole('button', { name: /を失効/ })).toBeNull()
+    expect(row('exhausted one').queryByRole('button', { name: /を失効/ })).toBeNull()
+    expect(row('revoked one').queryByRole('button', { name: /を失効/ })).toBeNull()
+  })
+
+  test('cq-027 C2: 失効の DELETE は確認を確定してから送る', async () => {
+    gw.respond('DELETE', invitePath('inv1'), { ok: true, value: undefined })
+    renderPage()
+    await waitFor(() => expect(screen.getByText('for alice')).toBeInTheDocument())
+
+    await userEvent.click(screen.getByLabelText('for alice を失効'))
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
+    expect(callsTo('DELETE', invitePath('inv1'))).toHaveLength(0)
+
+    await userEvent.click(screen.getByRole('button', { name: '確認' }))
+
+    await waitFor(() =>
+      expect(callsTo('DELETE', invitePath('inv1'))).toEqual([
+        { method: 'DELETE', path: invitePath('inv1'), body: undefined },
+      ]),
+    )
+  })
+
+  test('cq-027 C2: 失効の確認を取り消すと DELETE を送らない', async () => {
+    gw.respond('DELETE', invitePath('inv1'), { ok: true, value: undefined })
+    renderPage()
+    await waitFor(() => expect(screen.getByText('for alice')).toBeInTheDocument())
+
+    await userEvent.click(screen.getByLabelText('for alice を失効'))
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
+    expect(callsTo('DELETE', invitePath('inv1'))).toHaveLength(0)
+
+    await userEvent.click(screen.getByRole('button', { name: 'キャンセル' }))
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(callsTo('DELETE', invitePath('inv1'))).toHaveLength(0)
   })
 })
