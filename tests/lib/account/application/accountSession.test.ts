@@ -5,13 +5,11 @@
 // 順序は制御できる promise（deferred）で確かめる。
 //
 // 分類の理由: AccountGateway・WebAuthnPort は型だけの port で、本物の infrastructure を値で import しない（台帳の unit 分類）。
-//
-// RED 理由（実装前）: `@/lib/account/application/accountSession` が無い（module not found）。
 import { describe, expect, test, vi } from 'vitest'
 import { createAccountSession } from '@/lib/account/application/accountSession'
 import type { AccountSessionDeps } from '@/lib/account/application/accountSession'
 import type { AccountGateway, RegisterForm, WebAuthnPort } from '@/lib/account/application/ports'
-import type { AuthSession, AuthSessionUser } from '@/lib/account/domain/authSession'
+import type { AuthSession } from '@/lib/account/domain/authSession'
 import type { Subject } from '@/lib/account/domain/subject'
 import type { ApiFailure } from '@/lib/shared/apiFailure'
 import type { Result } from '@/lib/shared/result'
@@ -19,9 +17,9 @@ import type { Result } from '@/lib/shared/result'
 // ---------------------------------------------------------------------------
 // fake と helper
 // ---------------------------------------------------------------------------
-type Me = Result<AuthSessionUser, ApiFailure>
+type Me = Result<Subject, ApiFailure>
 
-const user = (userId: string | null): AuthSessionUser => ({
+const user = (userId: string | null): Subject => ({
   username: 'alice',
   role: 'user',
   displayName: 'Alice',
@@ -53,7 +51,7 @@ function makeHarness(initialSession?: AuthSession) {
     login: (): Promise<Me> => Promise.resolve(okMe('u-1')),
     register: (): Promise<Me> => Promise.resolve(okMe('u-1')),
     logout: (): Promise<Result<void, ApiFailure>> => Promise.resolve(OK_VOID),
-    verifyPasskeyLogin: (): Promise<Result<{ readonly token: string; readonly user: AuthSessionUser }, ApiFailure>> =>
+    verifyPasskeyLogin: (): Promise<Result<{ readonly token: string; readonly user: Subject }, ApiFailure>> =>
       Promise.resolve({ ok: true, value: { token: 't', user: user('u-1') } }),
     detach: (): Promise<void> => Promise.resolve(),
   }
@@ -117,7 +115,7 @@ function makeHarness(initialSession?: AuthSession) {
     return responders.detach()
   })
   const speed = {
-    copy: vi.fn<(currentSubject: () => Subject | null) => Promise<void>>(() => Promise.resolve()),
+    copy: vi.fn<(currentSubject: () => Pick<Subject, 'userId'> | null) => Promise<void>>(() => Promise.resolve()),
     forget: vi.fn((): void => undefined),
     clearAfterLeave: vi.fn<(cleaned: string | null, current: string | null) => void>(() => undefined),
   }
@@ -572,5 +570,37 @@ describe('決定 23 logout: 通知の解除 → サーバー logout → ロー�
 
     expect(h.steps.deleteAudio).toHaveBeenCalledTimes(1)
     expect(h.steps.deleteAudio).toHaveBeenCalledWith('u-1')
+  })
+})
+
+describe('web-dec-77 後始末に渡る主体は、形式を再検査した userId だけを持つ（shared-leave-10）', () => {
+  test.each([
+    ['形式不正', 'a b', null],
+    ['正常', 'u-b', 'u-b'],
+  ])('確立の経路（%s の user_id）', async (_name, received, expected) => {
+    const h = makeHarness()
+    h.responders.login = () => Promise.resolve(okMe(received))
+
+    await h.account.login('bob', 'pw')
+    expect(h.account.currentUserId()).toBe(expected)
+    await h.account.logout()
+    await flush()
+
+    expect(h.cleanupSteps.mock.calls[0]?.[0]).toEqual({ userId: expected })
+  })
+
+  test.each([
+    ['形式不正', 'a b', null],
+    ['正常', 'u-1', 'u-1'],
+  ])('resolveSession の経路（%s の user_id）', async (_name, received, expected) => {
+    const h = makeHarness()
+    h.responders.getMe = () => Promise.resolve(okMe(received))
+
+    await h.account.resolveSession()
+    expect(h.account.currentUserId()).toBe(expected)
+    await h.account.logout()
+    await flush()
+
+    expect(h.cleanupSteps.mock.calls[0]?.[0]).toEqual({ userId: expected })
   })
 })

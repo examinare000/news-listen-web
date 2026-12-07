@@ -2,15 +2,13 @@
 // 認証 session の現在値の不変性（web-check-06）。session() が返す値は凍結済みで、書き換えようとすると
 // strict mode の module では TypeError になり、次の読みは同じ値を返す。
 // 本物の infrastructure は import しない（台帳の unit 分類）。
-//
-// RED 理由（実装前）: `@/lib/account/application/accountSession` が無い（module not found）。
 import { describe, expect, test, vi } from 'vitest'
 import { createAccountSession } from '@/lib/account/application/accountSession'
 import type { AccountSessionDeps } from '@/lib/account/application/accountSession'
 import type { AccountGateway } from '@/lib/account/application/ports'
-import type { AuthSessionUser } from '@/lib/account/domain/authSession'
+import type { Subject } from '@/lib/account/domain/subject'
 
-const USER: AuthSessionUser = { username: 'alice', role: 'user', displayName: 'Alice', userId: 'u-1' }
+const USER: Subject = { username: 'alice', role: 'user', displayName: 'Alice', userId: 'u-1' }
 const unused = (): never => {
   throw new Error('この test では使わない')
 }

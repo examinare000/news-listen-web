@@ -2,20 +2,20 @@ import { describe, test, expect, beforeEach, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import React from 'react'
 import { SidebarAccount } from '@/components/ui/SidebarAccount'
-import type { AuthSessionUser } from '@/lib/account/domain/authSession'
+import type { Subject } from '@/lib/account/domain/subject'
 
 // ログアウトの押下挙動（呼び出し回数・disabled・二重押下防止）は
 // LogoutButton.test.tsx で検証する。本ファイルは表示ゲートと表示内容に集中する。
 const mockLogout = vi.fn()
 
-const MOCK_USER_AUTHENTICATED: AuthSessionUser = {
+const MOCK_USER_AUTHENTICATED: Subject = {
   userId: 'u-alice',
   username: 'alice',
   role: 'user',
   displayName: 'Alice',
 }
 
-const MOCK_USER_ADMIN: AuthSessionUser = {
+const MOCK_USER_ADMIN: Subject = {
   userId: 'u-admin-bob',
   username: 'admin-bob',
   role: 'admin',

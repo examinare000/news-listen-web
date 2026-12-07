@@ -1,9 +1,8 @@
-// port AccountGateway の実装。lib/api/auth.ts の 16 関数を呼び、DTO を AuthSessionUser・SessionRow・PasskeyRow・{ revoked } に写す。
+// port AccountGateway の実装。lib/api/auth.ts の 16 関数を呼び、DTO を Subject・SessionRow・PasskeyRow・{ revoked } に写す。
 // passkey の options（文字列）の parse もここだけで行う。path・method・body は lib/api/auth.ts のまま。
 import type { AccountGateway, PasskeyChallenge, PasskeyLogin } from '@/lib/account/application/ports'
 import type { PasskeyRow, SessionRow } from '@/lib/account/application/readModels'
-import type { AuthSessionUser } from '@/lib/account/domain/authSession'
-import { subjectOf } from '@/lib/account/domain/subject'
+import { subjectOf, type Subject } from '@/lib/account/domain/subject'
 import type { ApiGateway } from '@/lib/api/gateway'
 import {
   changePassword,
@@ -27,13 +26,8 @@ import type { ApiFailure } from '@/lib/shared/apiFailure'
 import type { Result } from '@/lib/shared/result'
 import type { AuthUser, PasskeyCredential, PasskeyOptionsResponse, Session } from '@/lib/api/dto'
 
-function toUser(dto: AuthUser): AuthSessionUser {
-  return {
-    username: dto.username,
-    role: dto.role,
-    displayName: dto.display_name,
-    userId: subjectOf(dto.user_id).userId,
-  }
+function toUser(dto: AuthUser): Subject {
+  return subjectOf({ userId: dto.user_id, username: dto.username, displayName: dto.display_name, role: dto.role })
 }
 
 function toChallenge(dto: PasskeyOptionsResponse): PasskeyChallenge {

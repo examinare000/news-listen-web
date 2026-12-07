@@ -5,8 +5,6 @@
 // (c) command の戻り値はリードモデルでない（resolveSession は { cleanup } だけ、login は { ok: true, value: undefined }）。
 // 型の等価は `npm run typecheck` が検査する。実行時の検査は vitest が行う。
 // 本物の infrastructure は import しない（unit が infrastructure を値で import すると forbiddenDependency になる）。
-//
-// RED 理由（実装前）: `@/lib/account/application/accountSession` が無い（module not found）。
 import { describe, expect, test, vi } from 'vitest'
 import { createAccountSession } from '@/lib/account/application/accountSession'
 import type {
@@ -16,7 +14,7 @@ import type {
   RefreshMeResult,
 } from '@/lib/account/application/accountSession'
 import type { AccountGateway, WebAuthnPort } from '@/lib/account/application/ports'
-import type { AuthSessionUser } from '@/lib/account/domain/authSession'
+import type { Subject } from '@/lib/account/domain/subject'
 import type { ApiFailure } from '@/lib/shared/apiFailure'
 import type { Result } from '@/lib/shared/result'
 
@@ -65,7 +63,7 @@ void typeProbes
 // ---------------------------------------------------------------------------
 // 呼出を記録する fake（query が副作用を起こせば記録に残る）
 // ---------------------------------------------------------------------------
-const USER: AuthSessionUser = { username: 'alice', role: 'user', displayName: 'Alice', userId: 'u-1' }
+const USER: Subject = { username: 'alice', role: 'user', displayName: 'Alice', userId: 'u-1' }
 const unused = (): never => {
   throw new Error('この test では使わない')
 }

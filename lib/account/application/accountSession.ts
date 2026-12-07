@@ -6,7 +6,6 @@ import {
   reduce,
   type AuthEvent,
   type AuthSession,
-  type AuthSessionUser,
 } from '@/lib/account/domain/authSession'
 import { subjectOf, type Subject } from '@/lib/account/domain/subject'
 import { createSubjectCleanup, type SubjectCleanupSteps } from '@/lib/account/application/subjectCleanup'
@@ -21,7 +20,7 @@ import type { Result } from '@/lib/shared/result'
 export type RefreshMeResult = { readonly cleanup: 'done' | 'incomplete' | 'skipped' }
 
 export interface SubjectSpeedPort {
-  readonly copy: (currentSubject: () => Subject | null) => Promise<void>
+  readonly copy: (currentSubject: () => Pick<Subject, 'userId'> | null) => Promise<void>
   readonly forget: () => void
   readonly clearAfterLeave: (cleanedUserId: string | null, currentUserId: string | null) => void
 }
@@ -30,7 +29,7 @@ export interface AccountSessionDeps {
   readonly gateway: AccountGateway
   readonly webAuthn: WebAuthnPort
   readonly cleanupSteps: (
-    subject: Subject,
+    subject: Pick<Subject, 'userId'>,
     currentUserId: () => string | null,
   ) => Omit<SubjectCleanupSteps, 'stopPlayback'>
   readonly reclaim: {
@@ -80,7 +79,7 @@ function classifyGetMeFailure(failure: ApiFailure): AuthEvent {
 }
 
 // getMe の結果か reject を、成功の user か失敗の事象にまとめる。
-async function resolveMe(gateway: AccountGateway): Promise<Result<AuthSessionUser, AuthEvent>> {
+async function resolveMe(gateway: AccountGateway): Promise<Result<Subject, AuthEvent>> {
   try {
     const result = await gateway.getMe()
     return result.ok ? result : { ok: false, failure: classifyGetMeFailure(result.failure) }
@@ -89,13 +88,16 @@ async function resolveMe(gateway: AccountGateway): Promise<Result<AuthSessionUse
   }
 }
 
+// 確定した主体として保つのは照合に使う userId だけ（web-dec-77）。受け取った値は形式を検査し直す。
+const identityOf = (user: Subject): Pick<Subject, 'userId'> => Object.freeze({ userId: subjectOf(user).userId })
+
 export function createAccountSession(deps: AccountSessionDeps): AccountSessionCommands & AccountSessionQueries {
   const { gateway, speed } = deps
   // 状態の更新は同期に行う: 同時の 2 件目が再描画を待たずに最新の値を見る。
   let session: AuthSession = deps.initialSession ?? RESOLVING_SESSION
   // 主体は session の外で持つ: unavailable をまたいで A を保つ必要があり、session からは導けない（web-dec-80）。
-  let lastSubject: Subject | null =
-    deps.initialSession?.kind === 'authenticated' ? subjectOf(deps.initialSession.user.userId) : null
+  let lastSubject: Pick<Subject, 'userId'> | null =
+    deps.initialSession?.kind === 'authenticated' ? identityOf(deps.initialSession.user) : null
   // 起動時の回収は最初の確定事象で 1 回だけ（shared-leave-08・09）。
   let reclaimed = false
   let leaveStep: (() => void | Promise<void>) | null = null
@@ -131,7 +133,7 @@ export function createAccountSession(deps: AccountSessionDeps): AccountSessionCo
   }
 
   // 手順の組立ては呼出時に行う（render の間に store を作らない）。
-  const cleanup = (subject: Subject, options: { readonly audio: boolean }) =>
+  const cleanup = (subject: Pick<Subject, 'userId'>, options: { readonly audio: boolean }) =>
     createSubjectCleanup({
       ...deps.cleanupSteps(subject, currentUserId),
       stopPlayback: () => leaveStep?.(),
@@ -192,7 +194,7 @@ export function createAccountSession(deps: AccountSessionDeps): AccountSessionCo
     }
     const me = resolved.value
     if (lastSubject?.userId !== me.userId) speed.forget()
-    lastSubject = subjectOf(me.userId)
+    lastSubject = identityOf(me)
     dispatch({ type: 'resolved', user: me })
     void speed.copy(() => lastSubject)
     await reclaimOnce()
@@ -213,9 +215,9 @@ export function createAccountSession(deps: AccountSessionDeps): AccountSessionCo
   }
 
   // login・register・passkey の成功。B の確立が先で、A の後始末は待たない（shared-dec-28）。
-  const establish = (user: AuthSessionUser): void => {
+  const establish = (user: Subject): void => {
     const previous = lastSubject
-    const next = subjectOf(user.userId)
+    const next = identityOf(user)
     if (previous?.userId !== next.userId) speed.forget()
     lastSubject = next
     dispatch({ type: 'signedIn', user })

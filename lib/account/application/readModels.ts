@@ -1,9 +1,10 @@
-import type { AuthSession, AuthSessionUser } from '@/lib/account/domain/authSession'
+import type { AuthSession } from '@/lib/account/domain/authSession'
+import type { Subject } from '@/lib/account/domain/subject'
 
 /** 画面が読む認証の見え方。session から毎回作る派生値で、保存しない。 */
 export interface AuthView {
   readonly kind: 'resolving' | 'authenticated' | 'anonymous' | 'unavailable'
-  readonly user: AuthSessionUser | null
+  readonly user: Subject | null
 }
 
 export interface SessionRow {
