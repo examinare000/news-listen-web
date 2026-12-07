@@ -8,7 +8,7 @@ import { useLearningQueries } from '@/contexts/useLearningQueries'
 import { useSfx } from '@/contexts/SfxProvider'
 import { ACHIEVEMENT_IDS } from '@/lib/learning/domain/achievements'
 import type { AchievementId } from '@/lib/learning/domain/achievements'
-import { progress } from '@/lib/learning/domain/weeklyGoal'
+import { historyProgress, progress } from '@/lib/learning/domain/weeklyGoal'
 import type { DashboardView, VocabularySummary } from '@/lib/learning/application/readModels'
 import { DIFFICULTY_LABELS } from '@/components/ui/DifficultyBadge'
 import { useToast } from '@/components/ui/Toast'
@@ -209,7 +209,7 @@ export default function DashboardPage() {
                 >
                   <span
                     style={{
-                      transform: `scaleX(${Math.min(record.completed / Math.max(record.goal, 1), 1)})`,
+                      transform: `scaleX(${historyProgress(record.completed, record.goal)})`,
                     }}
                   />
                 </div>

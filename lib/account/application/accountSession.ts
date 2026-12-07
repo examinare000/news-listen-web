@@ -68,6 +68,12 @@ export interface AccountSessionQueries {
   readonly lastCleanup: () => CleanupResult | null
 }
 
+// query は呼ぶたびに新しい object を作り、深く凍結して返す（保持している結果は渡さない）。
+const copyCleanupResult = (result: CleanupResult): CleanupResult =>
+  result.ok
+    ? Object.freeze({ ok: true as const })
+    : Object.freeze({ ok: false as const, incomplete: Object.freeze([...result.incomplete]) })
+
 // getMe の失敗を事象に分類する（web-dec-67）。401 だけが未認証で、それ以外は一時障害。
 function classifyGetMeFailure(failure: ApiFailure): AuthEvent {
   switch (failure.kind) {
@@ -292,6 +298,6 @@ export function createAccountSession(deps: AccountSessionDeps): AccountSessionCo
     view,
     currentUserId,
     subscribe,
-    lastCleanup: () => lastCleanupResult,
+    lastCleanup: () => (lastCleanupResult === null ? null : copyCleanupResult(lastCleanupResult)),
   }
 }

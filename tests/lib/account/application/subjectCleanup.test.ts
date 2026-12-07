@@ -69,6 +69,17 @@ describe('subjectCleanup: 4 手順の順序 (verifies: shared-leave-01, web-dec-
   })
 })
 
+describe('subjectCleanup: 完了の値の凍結 (verifies: ctr-02-lastCleanup-a)', () => {
+  test('ctr-02-lastCleanup-a: 4 手順すべて成功した結果は { ok: true } で凍結済み', async () => {
+    const { cleanup } = setup()
+
+    const result = await cleanup({ userId: 'u-a' }, { audio: true })
+
+    expect(result).toEqual({ ok: true })
+    expect(Object.isFrozen(result)).toBe(true)
+  })
+})
+
 describe('subjectCleanup: 失敗の独立性 (verifies: shared-leave-04, web-dec-84)', () => {
   test('shared-leave-04: deleteAudio の reject と stopPlayback の同期 throw でも全手順が呼ばれ、失敗した手順が全部 incomplete に並ぶ', async () => {
     const { steps, cleanup } = setup({

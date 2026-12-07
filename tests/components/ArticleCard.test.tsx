@@ -3,6 +3,8 @@ import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import React from 'react'
 import { ArticleCard } from '@/components/ArticleCard'
+import { DIFFICULTY_LABELS } from '@/components/ui/DifficultyBadge'
+import { DIFFICULTY_LEVELS } from '@/lib/shared/difficulty'
 import { formatDate, formatRelativeTime } from '@/lib/presentation/format'
 import { PreferencesProvider } from '@/contexts/PreferencesProvider'
 import type { KeyValueStore } from '@/lib/platform/keyValueStore'
@@ -260,6 +262,42 @@ describe('ArticleCard difficulty menu (issue #163)', () => {
     expect(screen.getByRole('menuitem', { name: 'IELTS 7.0' })).toBeInTheDocument()
     expect(screen.getByRole('menuitem', { name: '英検2級' })).toBeInTheDocument()
     expect(screen.getByRole('menuitem', { name: '英検準1級' })).toBeInTheDocument()
+  })
+
+  test('web-acceptance-03/finding-03: メニューの項目と順は、難易度の値域の一覧のとおり', async () => {
+    renderCard()
+    await userEvent.click(screen.getByRole('button', { name: /記事の生成難易度を指定/ }))
+
+    const names = screen.getAllByRole('menuitem').map((item) => item.textContent)
+
+    expect(names).toEqual(DIFFICULTY_LEVELS.map((level) => DIFFICULTY_LABELS[level]))
+    // 上の期待値は値域の一覧と一緒に縮むので、一覧から値が欠けたことはリテラルとの比較で検出する。
+    expect(names).toEqual(['TOEIC 600', 'TOEIC 900', 'IELTS 5.5', 'IELTS 7.0', '英検2級', '英検準1級'])
+  })
+
+  test('web-acceptance-03/finding-03: ラベル表に値域の外の key があっても、メニューは値域の外へ広がらない', async () => {
+    // ArticleCard が module の評価時に一覧を作る形も検出できるように、読み込み直す前に key を足す。
+    vi.resetModules()
+    const { DIFFICULTY_LABELS: labels } = await import('@/components/ui/DifficultyBadge')
+    labels.zz_outside_range = 'ZZ 範囲外'
+    try {
+      const { ArticleCard: FreshArticleCard } = await import('@/components/ArticleCard')
+      const { PreferencesProvider: FreshPreferencesProvider } = await import('@/contexts/PreferencesProvider')
+      const { DIFFICULTY_LEVELS: levels } = await import('@/lib/shared/difficulty')
+      render(
+        <FreshPreferencesProvider store={memoryStore()}>
+          <FreshArticleCard article={SAMPLE_ARTICLE} onStar={vi.fn()} onDismiss={vi.fn()} busy={false} starred={false} />
+        </FreshPreferencesProvider>
+      )
+      await userEvent.click(screen.getByRole('button', { name: /記事の生成難易度を指定/ }))
+
+      const names = screen.getAllByRole('menuitem').map((item) => item.textContent)
+
+      expect(names).toEqual(levels.map((level) => labels[level]))
+      expect(names).not.toContain('ZZ 範囲外')
+    } finally {
+      delete labels.zz_outside_range
+    }
   })
 
   test('Given the plain star button clicked (not the menu), calls onStar with only the id', async () => {

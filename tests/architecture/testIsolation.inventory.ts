@@ -299,6 +299,7 @@ const INTEGRATION_GROUPS: readonly ReasonedGroup[] = [
       'tests/architecture/dataModels.test.ts',
       'tests/architecture/publicTypes.test.ts',
       'tests/architecture/rules.test.ts',
+      'tests/architecture/singleSource.test.ts',
       'tests/architecture/testIsolation.test.ts',
       'tests/architecture/vocabularyTerm.learning.test.ts',
     ],
