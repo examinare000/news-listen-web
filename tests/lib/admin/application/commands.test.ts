@@ -272,3 +272,22 @@ describe('web-cmd-admin-01 〜 web-cmd-admin-09 失敗と reject の共通契約
     await expect(commands.reorderFeaturedSites(sites, 'a', 'down')).rejects.toBe(error)
   })
 })
+
+describe('ctr-01/admin command は値を返さない', () => {
+  type Commands = ReturnType<typeof createAdminCommands>
+
+  test.each<[string, (commands: Commands) => ReturnType<Commands['updateUser']>]>([
+    ['updateUser', (c) => c.updateUser('bob', { role: 'admin' })],
+    ['revokeInvite', (c) => c.revokeInvite('i1')],
+    ['createFeaturedSite', (c) => c.createFeaturedSite([], INPUT)],
+    ['updateFeaturedSite', (c) => c.updateFeaturedSite([site('s1', 0)], 's1', INPUT)],
+    ['deleteFeaturedSite', (c) => c.deleteFeaturedSite('s1')],
+  ])('ctr-01/admin: %s の成功は ok: true で value が undefined', async (_name, run) => {
+    const { commands } = harness()
+
+    const result = await run(commands)
+
+    expect(result.ok).toBe(true)
+    if (result.ok) expect(result.value).toBeUndefined()
+  })
+})

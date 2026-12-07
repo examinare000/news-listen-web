@@ -299,3 +299,38 @@ describe('web-dec-137 adminGateway: 失敗の受け渡し', () => {
     await expect(createAdminGateway(double).listUsers()).rejects.toBe(error)
   })
 })
+
+describe('cq-026 招待の一覧に招待コードを載せない', () => {
+  test('cq-026 C4: listInvites の record は、応答に code があっても写さない', async () => {
+    const { double, gateway } = setup()
+    double.respond('GET', `${BASE}/invites`, {
+      ok: true,
+      value: {
+        invites: [
+          {
+            id: 'i1',
+            code: 'SECRET-CODE',
+            note: null,
+            created_by: 'root',
+            max_uses: 5,
+            use_count: 2,
+            used_by: [],
+            expires_at: null,
+            revoked_at: null,
+            created_at: '2026-11-01T00:00:00Z',
+            status: 'active',
+          },
+        ],
+      },
+    })
+
+    const listed = await gateway.listInvites()
+
+    expect(listed.ok).toBe(true)
+    const records = listed.ok ? listed.value : []
+    expect(records.map((record) => Object.keys(record).sort())).toEqual([
+      ['createdBy', 'expiresAt', 'id', 'maxUses', 'note', 'status', 'useCount'],
+    ])
+    expect(records.flatMap((record) => Object.keys(record))).not.toContain('code')
+  })
+})
