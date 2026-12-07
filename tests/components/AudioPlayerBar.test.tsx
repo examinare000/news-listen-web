@@ -200,14 +200,15 @@ describe('AudioPlayerBar content', () => {
 
   test.each([
     ['総時間は playback.duration', { duration: 125 }, 300, '2:05', 125],
-    ['playback.duration が 0 なら nowPlaying().durationSeconds', { duration: 0 }, 300, '5:00', 300],
+    ['playback.duration が 0 なら、nowPlaying().durationSeconds があっても bar は自分で代替しない', { duration: 0 }, 300, '0:00', 0],
     ['どちらも無ければ 0', { duration: 0 }, null, '0:00', 0],
   ] as const)('%s (verifies: CI-P4-25)', (_name, playback, durationSeconds, total, max) => {
-    renderBar({ nowPlaying: { ...NOW_PLAYING, durationSeconds }, playback })
+    const { container } = renderBar({ nowPlaying: { ...NOW_PLAYING, durationSeconds }, playback })
 
     const seek = screen.getByRole('slider', { name: 'シーク' })
     expect(seek).toHaveAttribute('max', String(max))
-    expect(screen.getAllByText(total).length).toBeGreaterThanOrEqual(1)
+    // 経過時間も 0:00 になるので、総時間の要素に絞って確かめる
+    expect(container.querySelector('.progress-time.end')).toHaveTextContent(total)
   })
 
   test('経過時間は playback.position を M:SS で出す (verifies: CI-P4-25)', () => {
