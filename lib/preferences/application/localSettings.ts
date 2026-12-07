@@ -1,5 +1,5 @@
 import type { SettingDescriptor } from '@/lib/preferences/domain/settings'
-import type { LocalSettingsStorage } from './ports'
+import type { LocalSettingsStore } from './ports'
 
 export interface LocalSettings {
   readonly get: <T>(setting: SettingDescriptor<T>) => T
@@ -10,7 +10,7 @@ export interface LocalSettings {
 }
 
 export function createLocalSettings(input: {
-  readonly storage: LocalSettingsStorage
+  readonly storage: LocalSettingsStore
   readonly settings: readonly SettingDescriptor<unknown>[]
 }): LocalSettings {
   const { storage, settings } = input

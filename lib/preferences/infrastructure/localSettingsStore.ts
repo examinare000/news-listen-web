@@ -1,4 +1,4 @@
-import type { LocalSettingsStorage } from '@/lib/preferences/application/ports'
+import type { LocalSettingsStore } from '@/lib/preferences/application/ports'
 import {
   defaultPlaybackSpeed,
   sfxEnabled,
@@ -60,7 +60,7 @@ const REGISTERED: ReadonlyMap<SettingDescriptor<unknown>, Binding<unknown>> = ne
   ]),
 )
 
-export function createLocalSettingsStore(kv: KeyValueStore): LocalSettingsStorage {
+export function createLocalSettingsStore(kv: KeyValueStore): LocalSettingsStore {
   return {
     read(setting) {
       const binding = REGISTERED.get(setting)

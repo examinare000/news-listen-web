@@ -13,7 +13,8 @@ import { createPreferencesCommands } from '@/lib/preferences/application/command
 import type { PreferencesCommands } from '@/lib/preferences/application/commands'
 import { createPreferencesQueries } from '@/lib/preferences/application/queries'
 import type { PreferencesQueries } from '@/lib/preferences/application/queries'
-import type { LocalSettingsPort, PreferencesGateway } from '@/lib/preferences/application/ports'
+import type { LocalSettings } from '@/lib/preferences/application/localSettings'
+import type { PreferencesGateway } from '@/lib/preferences/application/ports'
 import type { ServerPreferencesView } from '@/lib/preferences/application/readModels'
 import type { ApiFailure } from '@/lib/shared/apiFailure'
 import type { Result } from '@/lib/shared/result'
@@ -66,7 +67,7 @@ function harness() {
     },
   }
   // 端末への書込は no-op（このファイルは入口と呼び先の過不足だけを見る）。
-  const localSettings: LocalSettingsPort = { get: () => { throw new Error('get は command から呼ばれない') }, set: () => {} }
+  const localSettings: Pick<LocalSettings, 'get' | 'set'> = { get: () => { throw new Error('get は command から呼ばれない') }, set: () => {} }
   return { gateway, localSettings, calls }
 }
 

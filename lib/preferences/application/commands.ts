@@ -1,7 +1,8 @@
 // Preferences の command: web-cmd-prefs-02（難易度。最新の要求だけを反映する: web-rule-prefs-03）・web-cmd-prefs-03（週の目標）・web-cmd-prefs-04（既定の再生速度）。
 // 元の値へ戻す・toast を出すのは presentation。ここは stale の判定だけを持つ。
 import type { PlaybackSpeed } from '@/lib/playback/domain/session'
-import type { LocalSettingsPort, PreferencesGateway } from '@/lib/preferences/application/ports'
+import type { LocalSettings } from '@/lib/preferences/application/localSettings'
+import type { PreferencesGateway } from '@/lib/preferences/application/ports'
 import { defaultPlaybackSpeed, type WeeklyGoal as WeeklyGoalChoice } from '@/lib/preferences/domain/settings'
 import type { ApiFailure } from '@/lib/shared/apiFailure'
 import type { DifficultyLevel } from '@/lib/shared/difficulty'
@@ -23,7 +24,7 @@ export function createPreferencesCommands({
   localSettings,
 }: {
   readonly gateway: PreferencesGateway
-  readonly localSettings: LocalSettingsPort
+  readonly localSettings: Pick<LocalSettings, 'get' | 'set'>
 }): PreferencesCommands {
   // 連打や提案の適用で要求が重なったとき、最新の要求だけを反映するための連番。instance ごとの closure に置く。
   // 難易度と速度は互いの要求を stale にしないよう、別の連番にする。

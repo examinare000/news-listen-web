@@ -5,7 +5,8 @@
 // RED 理由（実装前）: `setDefaultPlaybackSpeed` と deps の `localSettings` が無い（setDefaultPlaybackSpeed is not a function）。
 import { describe, expect, test } from 'vitest'
 import { createPreferencesCommands } from '@/lib/preferences/application/commands'
-import type { LocalSettingsPort, PreferencesGateway, PreferencesPatch } from '@/lib/preferences/application/ports'
+import type { LocalSettings } from '@/lib/preferences/application/localSettings'
+import type { PreferencesGateway, PreferencesPatch } from '@/lib/preferences/application/ports'
 import type { ApiFailure } from '@/lib/shared/apiFailure'
 import type { Result } from '@/lib/shared/result'
 
@@ -32,7 +33,7 @@ function harness() {
   const getCalls: string[] = []
   const order: string[] = []
   const localSets: LocalSet[] = []
-  const localSettings: LocalSettingsPort = {
+  const localSettings: Pick<LocalSettings, 'get' | 'set'> = {
     get: () => {
       throw new Error('get は command から呼ばれない')
     },
