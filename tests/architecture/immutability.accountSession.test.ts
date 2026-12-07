@@ -13,8 +13,8 @@ const unused = (): never => {
   throw new Error('この test では使わない')
 }
 
-function makeAccount(overrides: Partial<AccountSessionDeps> = {}) {
-  const gateway: AccountGateway = {
+function makeGateway(overrides: Partial<AccountGateway> = {}): AccountGateway {
+  return {
     getMe: () => Promise.resolve({ ok: true, value: USER }),
     login: unused,
     register: unused,
@@ -31,9 +31,13 @@ function makeAccount(overrides: Partial<AccountSessionDeps> = {}) {
     listPasskeys: unused,
     listSessions: unused,
     revokeOtherSessions: unused,
+    ...overrides,
   }
+}
+
+function makeAccount(overrides: Partial<AccountSessionDeps> = {}) {
   const deps: AccountSessionDeps = {
-    gateway,
+    gateway: makeGateway(),
     webAuthn: { startRegistration: unused, startAuthentication: unused, supportsWebAuthn: () => true },
     cleanupSteps: () => ({
       deleteAudio: () => Promise.resolve(),
@@ -103,4 +107,64 @@ describe('web-check-06 lastCleanup(): 戻り値は凍結済みで、書き換え
 
     expect(account.lastCleanup()).toEqual({ ok: false, incomplete: ['serviceWorkerCaches'] })
   })
+})
+
+// web-dec-229: session() は購読の snapshot なので複製しない。その条件として、4 状態すべての値が凍結済みで、
+// 状態が変わるまで同じ参照を返すことを固定する（resolving・authenticated は上の 2 件）。
+describe('web-dec-229 ctr-02-session-a ctr-02-session-b: session() の anonymous・unavailable も凍結済みの snapshot', () => {
+  const gatewayFailingGetMe = (kind: 'unauthorized' | 'network'): AccountGateway =>
+    makeGateway({ getMe: () => Promise.resolve({ ok: false, failure: { kind } }) })
+
+  test('ctr-02-session-a: anonymous の session は凍結済みで、kind への代入は TypeError', async () => {
+    const account = makeAccount({ gateway: gatewayFailingGetMe('unauthorized') })
+    await account.resolveSession()
+    const session = account.session()
+
+    expect(session.kind).toBe('anonymous')
+    expect(Object.isFrozen(session)).toBe(true)
+    expect(() => {
+      ;(session as { kind: string }).kind = 'authenticated'
+    }).toThrow(TypeError)
+
+    expect(account.session()).toBe(session)
+  })
+
+  test('ctr-02-session-a: unavailable の session と failure は凍結済みで、failure.reason への代入は TypeError', async () => {
+    const account = makeAccount({ gateway: gatewayFailingGetMe('network') })
+    await account.resolveSession()
+    const session = account.session()
+    if (session.kind !== 'unavailable') throw new Error('unavailable になっていない')
+
+    expect(session).toEqual({ kind: 'unavailable', failure: { reason: 'network' } })
+    expect(Object.isFrozen(session)).toBe(true)
+    expect(Object.isFrozen(session.failure)).toBe(true)
+    expect(() => {
+      ;(session.failure as { reason: string }).reason = 'server'
+    }).toThrow(TypeError)
+
+    expect(account.session()).toBe(session)
+  })
+
+  test.each([
+    { next: 'anonymous', failure: 'unauthorized' },
+    { next: 'unavailable', failure: 'network' },
+  ] as const)(
+    'ctr-02-session-b: 状態が変わる前の 2 回は同じ参照で、$next へ変わった後は別の凍結済みの参照',
+    async ({ next, failure }) => {
+      const account = makeAccount({
+        initialSession: { kind: 'authenticated', user: USER },
+        gateway: gatewayFailingGetMe(failure),
+      })
+      const before = account.session()
+      expect(account.session()).toBe(before)
+
+      await account.resolveSession()
+      const after = account.session()
+
+      expect(after.kind).toBe(next)
+      expect(after).not.toBe(before)
+      expect(Object.isFrozen(after)).toBe(true)
+      expect(account.session()).toBe(after)
+    },
+  )
 })
