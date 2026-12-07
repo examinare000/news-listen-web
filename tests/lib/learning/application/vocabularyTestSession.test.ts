@@ -502,3 +502,38 @@ describe('application の規律（CI-VT19・CI-VT02・web-dec-154）', () => {
     expect(shuffled).toHaveLength(3)
   })
 })
+
+describe('vocabularyTestView の項目の集合', () => {
+  test.each([
+    ['self-assessment', async (h: ReturnType<typeof harness>) => void (await h.start(words(3)))],
+    ['retest', async (h: ReturnType<typeof harness>) => h.toRetest(words(2))],
+    [
+      'result',
+      async (h: ReturnType<typeof harness>) => {
+        const { pending } = await h.toSubmitting()
+        h.submits[0].resolve(OK)
+        await pending
+      },
+    ],
+  ])('cq-064 C4 — %s の view の key は 9 個だけ', async (phase, reach) => {
+    const h = harness()
+    await reach(h)
+
+    const view = h.session.vocabularyTestView()
+
+    expect(view.phase).toBe(phase)
+    expect(Object.keys(view).sort()).toEqual(
+      [
+        'phase',
+        'errorReason',
+        'currentTerm',
+        'currentExample',
+        'progress',
+        'choices',
+        'isAnswerLocked',
+        'retestFeedback',
+        'summary',
+      ].sort(),
+    )
+  })
+})

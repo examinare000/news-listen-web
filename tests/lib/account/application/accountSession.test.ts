@@ -741,3 +741,147 @@ describe('web-dec-77 後始末に渡る主体は、形式を再検査した user
     expect(h.cleanupSteps.mock.calls[0]?.[0]).toEqual({ userId: expected })
   })
 })
+
+// ---------------------------------------------------------------------------
+// 再受入で未観測だった条件（web-slice-oracle-01）
+// ---------------------------------------------------------------------------
+type Account = ReturnType<typeof createAccountSession>
+
+describe('login・register: gateway の reject は伝播し、何も変えない', () => {
+  test.each([
+    ['cq-001 C2', 'login', (account: Account) => account.login('alice', 'pw')],
+    ['cq-002 C3', 'register', (account: Account) => account.register(FORM)],
+  ] as const)(
+    '%s — gateway.%s の reject は同じ Error で reject し、状態・主体・通知・写し・後始末・回収を変えない',
+    async (_row, operation, call) => {
+      const h = makeHarness(authenticated('u-1'))
+      const listener = vi.fn()
+      h.account.subscribe(listener)
+      const boom = new Error('boom')
+      h.responders[operation] = () => Promise.reject(boom)
+      const before = h.account.session()
+
+      await expect(call(h.account)).rejects.toBe(boom)
+      await flush()
+
+      expect(h.account.session()).toBe(before)
+      expect(h.account.currentUserId()).toBe('u-1')
+      expect(listener).not.toHaveBeenCalled()
+      expect(h.speed.copy).not.toHaveBeenCalled()
+      expect(h.speed.forget).not.toHaveBeenCalled()
+      expect(h.cleanupSteps).not.toHaveBeenCalled()
+      expect(h.reclaim.positions).not.toHaveBeenCalled()
+      expect(h.reclaim.audio).not.toHaveBeenCalled()
+
+      // 対照: 同じ入口で別の主体の成功なら、上で 0 だったものがすべて起きる。
+      const succeeding = makeHarness(authenticated('u-1'))
+      const notified = vi.fn()
+      succeeding.account.subscribe(notified)
+      succeeding.responders[operation] = () => Promise.resolve(okMe('u-2'))
+
+      await call(succeeding.account)
+      await flush()
+
+      expect(succeeding.account.currentUserId()).toBe('u-2')
+      expect(notified).toHaveBeenCalledTimes(1)
+      expect(succeeding.speed.copy).toHaveBeenCalledTimes(1)
+      expect(succeeding.speed.forget).toHaveBeenCalledTimes(1)
+      expect(succeeding.cleanupSteps).toHaveBeenCalledTimes(1)
+      expect(succeeding.reclaim.positions).toHaveBeenCalledTimes(1)
+      expect(succeeding.reclaim.audio).toHaveBeenCalledTimes(1)
+    },
+  )
+})
+
+describe('register・loginWithPasskey: A の後始末を待たずに B を確立して解決する', () => {
+  test.each([
+    ['cq-002 C5（ctr-14-b）', 'register', (account: Account) => account.register(FORM)],
+    ['cq-003 C5（ctr-14-c）', 'loginWithPasskey', (account: Account) => account.loginWithPasskey()],
+  ] as const)('%s — A の停止が未解決でも %s は解決し、後始末は開始済みで未完了', async (_row, _operation, call) => {
+    const h = makeHarness(authenticated('u-1'))
+    const stopGate = deferred()
+    h.stop.mockImplementation(() => stopGate.promise)
+    h.account.registerSubjectLeaveStep(h.stop)
+    h.responders.register = () => Promise.resolve(okMe('u-2'))
+    h.responders.verifyPasskeyLogin = () => Promise.resolve({ ok: true, value: { token: 't', user: user('u-2') } })
+    let settled = false
+    let result: unknown
+
+    // 決着しない実装を timeout でなく assert で落とすため、await しない。
+    void call(h.account).then((value) => {
+      settled = true
+      result = value
+    })
+    await flush()
+
+    expect(settled).toBe(true)
+    expect(result).toEqual({ ok: true, value: undefined })
+    expect(h.account.session()).toEqual({ kind: 'authenticated', user: user('u-2') })
+    expect(h.account.currentUserId()).toBe('u-2')
+    expect(h.stop).toHaveBeenCalledTimes(1)
+    expect(h.account.lastCleanup()).toBeNull()
+  })
+})
+
+describe('logout・resolveSession・expire: 主体と写しの印が変わる時点', () => {
+  test('cq-004 C2 — gateway.logout が未解決の間は authenticated のままで通知せず、解決した後に anonymous へ移る', async () => {
+    const h = makeHarness(authenticated('u-1'))
+    const listener = vi.fn()
+    h.account.subscribe(listener)
+    const logoutGate = deferred<Result<void, ApiFailure>>()
+    h.responders.logout = () => logoutGate.promise
+
+    const pending = h.account.logout()
+    await flush()
+
+    expect(h.log).toContain('logout')
+    expect(h.account.session()).toEqual(authenticated('u-1'))
+    expect(h.account.currentUserId()).toBe('u-1')
+    expect(listener).not.toHaveBeenCalled()
+
+    logoutGate.resolve(OK_VOID)
+    await pending
+
+    expect(h.account.session().kind).toBe('anonymous')
+    expect(h.account.currentUserId()).toBeNull()
+    expect(listener).toHaveBeenCalledTimes(1)
+  })
+
+  test('cq-005 C10 — resolveSession で確定する主体が変わると写しの印を外し、同じ主体なら外さない', async () => {
+    const switching = makeHarness()
+    await switching.account.resolveSession()
+    expect(switching.speed.forget).toHaveBeenCalledTimes(1)
+    switching.responders.getMe = () => Promise.resolve(okMe('u-2'))
+
+    await switching.account.resolveSession()
+
+    expect(switching.account.currentUserId()).toBe('u-2')
+    expect(switching.speed.forget).toHaveBeenCalledTimes(2)
+
+    // 対照: 同じ入口で 2 回目も同じ主体なら増えない。
+    const staying = makeHarness()
+    await staying.account.resolveSession()
+    await staying.account.resolveSession()
+
+    expect(staying.account.currentUserId()).toBe('u-1')
+    expect(staying.speed.forget).toHaveBeenCalledTimes(1)
+  })
+
+  test('cq-007 C7 — authenticated の expire は主体を落として写しの印を外し、resolving 中はどちらも変えない', async () => {
+    const h = makeHarness(authenticated('u-1'))
+    h.account.registerSubjectLeaveStep(h.stop)
+
+    h.account.expire()
+    await flush()
+
+    expect(h.account.currentUserId()).toBeNull()
+    expect(h.speed.forget).toHaveBeenCalledTimes(1)
+
+    const resolving = makeHarness()
+    resolving.account.expire()
+    await flush()
+
+    expect(resolving.account.currentUserId()).toBeNull()
+    expect(resolving.speed.forget).not.toHaveBeenCalled()
+  })
+})

@@ -1257,3 +1257,26 @@ describe('遷移④: 主体の交代と写しの順序 (verifies: web-dec-130)',
     expect(screen.getByTestId('speed').textContent).toBe('1.75')
   })
 })
+
+describe('useAuth() が公開する値', () => {
+  test('new-account-lastCleanup C7（ctr-04-13） — useAuth() の値の key は 10 個で、lastCleanup を持たない', async () => {
+    gw.respond('GET', ME_PATH, { ok: true, value: { username: 'alice', role: 'user', display_name: 'Alice' } })
+    renderAuth()
+    await waitFor(() => expect(screen.getByTestId('status')).toHaveTextContent('authenticated'))
+
+    expect(Object.keys(auth).sort()).toEqual(
+      [
+        'session',
+        'view',
+        'login',
+        'register',
+        'logout',
+        'refreshMe',
+        'loginWithPasskey',
+        'retry',
+        'registerSubjectLeaveStep',
+        'currentUserId',
+      ].sort(),
+    )
+  })
+})

@@ -976,3 +976,86 @@ describe('web-check-06 getGenerationQuota の値 (web-query-catalog-08)', () => 
     expect(result.value.monthly?.limit).toBe(100)
   })
 })
+
+// ---------------------------------------------------------------------------
+// getFeed() の外側の object と失敗の値も凍結される
+// ---------------------------------------------------------------------------
+/** feed と starred の取得だけを差し替えられる gateway から作った query */
+function feedOutcomeQueriesOver(overrides: Partial<Pick<CatalogGateway, 'getFeed' | 'getStarredArticles'>>) {
+  const reject = (name: string) => () => Promise.reject(new Error(`${name} を想定していない`))
+  const gateway: CatalogGateway = {
+    listEpisodes: reject('listEpisodes'),
+    getEpisode: reject('getEpisode'),
+    getFeed: () => Promise.resolve({ ok: true, value: { articles: [], starredIds: [], date: null } }),
+    getStarredArticles: () => Promise.resolve({ ok: true, value: [] }),
+    starArticle: reject('starArticle'),
+    dismissArticle: reject('dismissArticle'),
+    unstarArticle: reject('unstarArticle'),
+    getSources: reject('getSources'),
+    addSource: reject('addSource'),
+    deleteSource: reject('deleteSource'),
+    getFeaturedSources: reject('getFeaturedSources'),
+    getOnboardingStatus: reject('getOnboardingStatus'),
+    getGenerationQuota: reject('getGenerationQuota'),
+    completeOnboarding: reject('completeOnboarding'),
+    ...overrides,
+  }
+  return createCatalogQueries({ gateway })
+}
+
+describe('web-check-06 getFeed() の戻りの object と失敗の値', () => {
+  test('cq-047 ctr-02/catalog — 最新の取得の戻りの object は凍結される', async () => {
+    const view = await feedQueriesOver({ articles: [mutableRef('a1')], starredIds: [], date: null }, []).getFeed()
+
+    expect('feed' in view).toBe(true)
+    expect(Object.isFrozen(view)).toBe(true)
+  })
+
+  test('cq-047 ctr-02/catalog — 後の取得に追い越された戻り（stale）の object も凍結される', async () => {
+    type FeedResult = Awaited<ReturnType<CatalogGateway['getFeed']>>
+    const feed: FeedResult = { ok: true, value: { articles: [], starredIds: [], date: null } }
+    let resolveFirst: (result: FeedResult) => void = () => undefined
+    let requests = 0
+    const queries = feedOutcomeQueriesOver({
+      getFeed: () => {
+        requests += 1
+        if (requests > 1) return Promise.resolve(feed)
+        return new Promise<FeedResult>((resolve) => {
+          resolveFirst = resolve
+        })
+      },
+    })
+
+    const pending = queries.getFeed()
+    await queries.getFeed()
+    resolveFirst(feed)
+    const first = await pending
+
+    expect('stale' in first).toBe(true)
+    expect(Object.isFrozen(first)).toBe(true)
+  })
+
+  test.each([
+    [
+      'starred の取得が ok: false',
+      { getStarredArticles: () => Promise.resolve({ ok: false as const, failure: { kind: 'network' as const } }) },
+      'starred',
+      { cause: { kind: 'network' } },
+    ],
+    [
+      'starred の取得が reject',
+      { getStarredArticles: () => Promise.reject(new Error('starred down')) },
+      'starred',
+      { cause: new Error('starred down') },
+    ],
+    ['feed の取得が reject', { getFeed: () => Promise.reject(new Error('feed down')) }, 'feed', { unexpected: true }],
+  ] as const)('cq-047 ctr-02/catalog — %s のときの失敗の値は凍結される', async (_name, overrides, key, expected) => {
+    const view = await feedOutcomeQueriesOver(overrides).getFeed()
+    if (!('feed' in view)) throw new Error('最新の取得は stale でない')
+
+    const value = key === 'feed' ? view.feed : await view.starred
+
+    expect(value).toEqual(expected)
+    expect(Object.isFrozen(value)).toBe(true)
+  })
+})

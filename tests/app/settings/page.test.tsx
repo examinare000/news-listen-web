@@ -1358,4 +1358,39 @@ describe('SettingsPage — 既定の再生速度をサーバーへ保存する (
     expect(speedSelect().value).toBe('2')
     expect(localStorage.getItem('default_playback_speed')).toBe(JSON.stringify(2))
   })
+
+  test.each([
+    [
+      'PUT が API 失敗',
+      [1.5, 1.25],
+      () => gw.respond('PUT', PREFS_PATH, { ok: false, failure: { kind: 'server', status: 500 } }),
+    ],
+    [
+      'PUT が reject ',
+      [1.5, 1.25],
+      () => gw.respondWith('PUT', PREFS_PATH, () => Promise.reject(new Error('network down'))),
+    ],
+    // 対照: 同じ入口で成功なら戻しの書込は無い。
+    ['PUT が成功', [1.5], () => gw.respond('PUT', PREFS_PATH, { ok: true, value: {} })],
+  ])('cq-087 C10 — %sのとき、端末の既定速度への書込の値の列は %j', async (_name, expected, registerPut) => {
+    registerPut()
+    await renderLoaded(1.25)
+    // 画面の取得で起きる写しを列に含めないため、取得の後に置く。
+    const setItem = vi.spyOn(Storage.prototype, 'setItem')
+    try {
+      await userEvent.selectOptions(speedSelect(), '1.5')
+
+      await waitFor(() => expect(callsTo('PUT', PREFS_PATH)).toHaveLength(1))
+      if (expected.length > 1) {
+        expect(await screen.findByText(SPEED_FAILED)).toBeInTheDocument()
+        await waitFor(() => expect(speedSelect().value).toBe('1.25'))
+      }
+      const written = setItem.mock.calls
+        .filter(([key]) => key === 'default_playback_speed')
+        .map(([, value]) => JSON.parse(value) as unknown)
+      expect(written).toEqual(expected)
+    } finally {
+      setItem.mockRestore()
+    }
+  })
 })

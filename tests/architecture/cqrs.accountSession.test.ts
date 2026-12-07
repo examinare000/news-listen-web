@@ -183,3 +183,43 @@ describe('web-check-07 (b)(c) query は副作用を起こさず、command の戻
     expect(login).toEqual({ ok: true, value: undefined })
   })
 })
+
+describe('web-check-07 (c) retry の解決値', () => {
+  test('cq-006 ctr-01-d — unavailable からの retry の解決値は undefined', async () => {
+    // harness() は初期状態を受けないので、ここで組み立てる。
+    const initialSession: AccountSessionDeps['initialSession'] = { kind: 'unavailable', failure: { reason: 'network' } }
+    const gateway: AccountGateway = {
+      getMe: () => Promise.resolve({ ok: true, value: USER }),
+      login: unused,
+      register: unused,
+      logout: unused,
+      getPasskeyRegisterOptions: unused,
+      getPasskeyLoginOptions: unused,
+      verifyPasskeyRegistration: unused,
+      verifyPasskeyLogin: unused,
+      updateProfile: unused,
+      changePassword: unused,
+      deleteAccount: unused,
+      deletePasskey: unused,
+      revokeSession: unused,
+      listPasskeys: unused,
+      listSessions: unused,
+      revokeOtherSessions: unused,
+    }
+    const account = createAccountSession({
+      gateway,
+      webAuthn: { startRegistration: unused, startAuthentication: unused, supportsWebAuthn: () => true },
+      cleanupSteps: unused,
+      reclaim: { positions: () => undefined, audio: () => Promise.resolve() },
+      detachNotifications: unused,
+      speed: { copy: () => Promise.resolve(), forget: () => undefined, clearAfterLeave: unused },
+      initialSession,
+    })
+    expect(account.session().kind).toBe('unavailable')
+
+    const value: unknown = await account.retry()
+
+    expect(value).toBeUndefined()
+    expect(account.session().kind).toBe('authenticated')
+  })
+})

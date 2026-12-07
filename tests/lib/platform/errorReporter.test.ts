@@ -180,3 +180,28 @@ describe('createErrorReporter — web-usecase-21', () => {
     expect(gw.calls).toHaveLength(2)
   })
 })
+
+describe('createErrorReporter — 送信に失敗しても送り直さない', () => {
+  test.each([
+    [
+      ' 失敗の Result に解決する',
+      (): Promise<Result<unknown, ApiFailure>> => Promise.resolve({ ok: false, failure: { kind: 'network' } }),
+    ],
+    [' reject する', (): Promise<Result<unknown, ApiFailure>> => Promise.reject(new Error('rejected'))],
+  ])('cq-096 C6 — gateway.request が%sとき、通報 1 回の呼出は 1 回で、2 回呼ぶと 2 回', async (_name, respond) => {
+    const gw = recordingGateway(respond)
+    const report = createErrorReporter(gw)
+    const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
+
+    report(baseReport)
+    await settle()
+
+    expect(gw.calls.map((call) => call.path)).toEqual([PATH])
+
+    // 対照: 同じ入口でもう一度通報すれば、呼出は増える。
+    report(baseReport)
+    await settle()
+
+    expect(gw.calls.map((call) => call.path)).toEqual([PATH, PATH])
+  })
+})
