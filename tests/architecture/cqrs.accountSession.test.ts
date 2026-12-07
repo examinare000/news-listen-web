@@ -1,12 +1,10 @@
 // @vitest-environment node
 // 認証 session の query と command の分離（web-check-07）。createAccountSession の戻り値の公開面。
-// (a) query の入口 = 4（session・view・currentUserId・subscribe）、command の入口 = 8（login・register・loginWithPasskey・logout・resolveSession・retry・expire・registerSubjectLeaveStep）。型の等価と実行時の両方で過不足なく一致する。
+// (a) query の入口 = 5（session・view・currentUserId・subscribe・lastCleanup）、command の入口 = 8（login・register・loginWithPasskey・logout・resolveSession・retry・expire・registerSubjectLeaveStep）。型の等価と実行時の両方で過不足なく一致する。
 // (b) query を何度呼んでも、gateway・後始末・回収・通知の解除・写しの fake への記録は 0（購読の登録・解除も副作用を起こさない）。
 // (c) command の戻り値はリードモデルでない（resolveSession は { cleanup } だけ、login は { ok: true, value: undefined }）。
 // 型の等価は `npm run typecheck` が検査する。実行時の検査は vitest が行う。
 // 本物の infrastructure は import しない（unit が infrastructure を値で import すると forbiddenDependency になる）。
-//
-// RED 理由（実装前）: `@/lib/account/application/accountSession` が無い（module not found）。
 import { describe, expect, test, vi } from 'vitest'
 import { createAccountSession } from '@/lib/account/application/accountSession'
 import type {
@@ -16,7 +14,8 @@ import type {
   RefreshMeResult,
 } from '@/lib/account/application/accountSession'
 import type { AccountGateway, WebAuthnPort } from '@/lib/account/application/ports'
-import type { AuthSessionUser } from '@/lib/account/domain/authSession'
+import type { CleanupResult } from '@/lib/account/application/subjectCleanup'
+import type { Subject } from '@/lib/account/domain/subject'
 import type { ApiFailure } from '@/lib/shared/apiFailure'
 import type { Result } from '@/lib/shared/result'
 
@@ -25,7 +24,7 @@ import type { Result } from '@/lib/shared/result'
 // ---------------------------------------------------------------------------
 type Equals<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false
 
-type QueryNames = 'session' | 'view' | 'currentUserId' | 'subscribe'
+type QueryNames = 'session' | 'view' | 'currentUserId' | 'subscribe' | 'lastCleanup'
 type CommandNames =
   | 'login'
   | 'register'
@@ -57,7 +56,8 @@ function typeProbes(queries: AccountSessionQueries, commands: AccountSessionComm
   const expire: Equals<ReturnType<AccountSessionCommands['expire']>, void> = true
   const leave: Equals<ReturnType<AccountSessionCommands['registerSubjectLeaveStep']>, () => void> = true
   const refreshResult: Equals<RefreshMeResult, { readonly cleanup: 'done' | 'incomplete' | 'skipped' }> = true
-  void [queries, commands, queryKeys, commandKeys, depKeys]
+  const lastCleanup: Equals<ReturnType<AccountSessionQueries['lastCleanup']>, CleanupResult | null> = true
+  void [queries, commands, queryKeys, commandKeys, depKeys, lastCleanup]
   void [resolve, login, register, passkey, logout, retry, expire, leave, refreshResult]
 }
 void typeProbes
@@ -65,7 +65,7 @@ void typeProbes
 // ---------------------------------------------------------------------------
 // 呼出を記録する fake（query が副作用を起こせば記録に残る）
 // ---------------------------------------------------------------------------
-const USER: AuthSessionUser = { username: 'alice', role: 'user', displayName: 'Alice', userId: 'u-1' }
+const USER: Subject = { username: 'alice', role: 'user', displayName: 'Alice', userId: 'u-1' }
 const unused = (): never => {
   throw new Error('この test では使わない')
 }
@@ -126,7 +126,7 @@ function harness() {
   return { account: createAccountSession(deps), calls, cleanupSteps, reclaim, detachNotifications, speed }
 }
 
-const QUERY_NAMES: readonly QueryNames[] = ['session', 'view', 'currentUserId', 'subscribe']
+const QUERY_NAMES: readonly QueryNames[] = ['session', 'view', 'currentUserId', 'subscribe', 'lastCleanup']
 const COMMAND_NAMES: readonly CommandNames[] = [
   'login',
   'register',
@@ -138,18 +138,18 @@ const COMMAND_NAMES: readonly CommandNames[] = [
   'registerSubjectLeaveStep',
 ]
 
-describe('web-check-07 (a) query 4 つと command 8 つは過不足なく公開される', () => {
-  test('戻り値の key は query 4 + command 8 の計 12 だけで、すべて関数', () => {
+describe('web-check-07 (a) query 5 つと command 8 つは過不足なく公開される', () => {
+  test('戻り値の key は query 5 + command 8 の計 13 だけで、すべて関数', () => {
     const { account } = harness()
 
     expect(Object.keys(account).sort()).toEqual([...QUERY_NAMES, ...COMMAND_NAMES].sort())
-    expect(Object.keys(account)).toHaveLength(12)
+    expect(Object.keys(account)).toHaveLength(13)
     for (const name of [...QUERY_NAMES, ...COMMAND_NAMES]) expect(typeof account[name], name).toBe('function')
   })
 })
 
 describe('web-check-07 (b)(c) query は副作用を起こさず、command の戻り値はリードモデルでない', () => {
-  test('query 4 つを各 3 回呼んでも、gateway・後始末・回収・通知の解除・写しの記録は 0', () => {
+  test('query 5 つを各 3 回呼んでも、gateway・後始末・回収・通知の解除・写しの記録は 0', () => {
     const h = harness()
     const listener = vi.fn()
 
@@ -157,6 +157,7 @@ describe('web-check-07 (b)(c) query は副作用を起こさず、command の戻
       h.account.session()
       h.account.view()
       h.account.currentUserId()
+      expect(h.account.lastCleanup()).toBeNull()
       const unsubscribe = h.account.subscribe(listener)
       unsubscribe()
     }

@@ -69,8 +69,8 @@ function Consumer() {
     auth = current
   })
   const { view, session, retry, login: doLogin, logout: doLogout, register: doRegister } = useAuth()
-  const status = view.kind === 'authenticated' ? 'authenticated' : view.kind === 'anonymous' ? 'unauthenticated' : 'unknown'
-  const user = view.user
+  const status = view.status === 'authenticated' ? 'authenticated' : view.status === 'anonymous' ? 'unauthenticated' : 'unknown'
+  const user = view.subject
   return (
     <div>
       <span data-testid="status">{status}</span>

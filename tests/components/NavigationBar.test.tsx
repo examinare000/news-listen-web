@@ -20,7 +20,7 @@ const defaultAuthProvider = vi.hoisted(
   () => (): ReturnType<typeof import('@/contexts/AuthProvider').useAuth> => ({
     session: { kind: 'authenticated', user: { username: 'test', role: 'user', displayName: 'Test User', userId: 'u-test' } },
     retry: vi.fn(),
-    view: { kind: 'authenticated', user: { username: 'test', role: 'user', displayName: 'Test User', userId: 'u-test' } },
+    view: { status: 'authenticated', subject: { username: 'test', role: 'user', displayName: 'Test User' } },
     logout: vi.fn(),
     login: vi.fn(),
     register: vi.fn(),
@@ -245,7 +245,7 @@ describe('NavigationBar', () => {
   // 「おすすめサイト管理」ナビ項目 — admin ロールのみ表示
   // ==========================================================
   test('Given an admin user, renders the おすすめサイト管理 link pointing to /admin/featured-sites', () => {
-    mockAuthAs({ view: { kind: 'authenticated', user: { username: 'admin', role: 'admin' as const, displayName: 'Admin', userId: 'u-test' } } })
+    mockAuthAs({ view: { status: 'authenticated', subject: { username: 'admin', role: 'admin' as const, displayName: 'Admin' } } })
 
     render(<NavigationBar />)
 
@@ -255,7 +255,7 @@ describe('NavigationBar', () => {
   })
 
   test('Given a non-admin user, does NOT render the おすすめサイト管理 link', () => {
-    mockAuthAs({ view: { kind: 'authenticated', user: { username: 'test', role: 'user' as const, displayName: 'Test User', userId: 'u-test' } } })
+    mockAuthAs({ view: { status: 'authenticated', subject: { username: 'test', role: 'user' as const, displayName: 'Test User' } } })
 
     render(<NavigationBar />)
 
@@ -265,7 +265,7 @@ describe('NavigationBar', () => {
   })
 
   test('Given an unauthenticated user, does NOT render the おすすめサイト管理 link', () => {
-    mockAuthAs({ view: { kind: 'anonymous', user: null } })
+    mockAuthAs({ view: { status: 'anonymous', subject: null } })
 
     render(<NavigationBar />)
 
@@ -277,7 +277,7 @@ describe('NavigationBar', () => {
   test('Given current path is /admin/featured-sites and an admin user, admin link has nav-item active class and aria-current="page"', async () => {
     const { usePathname } = await import('next/navigation')
     vi.mocked(usePathname).mockReturnValue('/admin/featured-sites')
-    mockAuthAs({ view: { kind: 'authenticated', user: { username: 'admin', role: 'admin' as const, displayName: 'Admin', userId: 'u-test' } } })
+    mockAuthAs({ view: { status: 'authenticated', subject: { username: 'admin', role: 'admin' as const, displayName: 'Admin' } } })
 
     render(<NavigationBar />)
 
@@ -287,7 +287,7 @@ describe('NavigationBar', () => {
   })
 
   test('Given an admin user, renders sidebar-divider → 管理 label → admin link immediately after the 設定 link', () => {
-    mockAuthAs({ view: { kind: 'authenticated', user: { username: 'admin', role: 'admin' as const, displayName: 'Admin', userId: 'u-test' } } })
+    mockAuthAs({ view: { status: 'authenticated', subject: { username: 'admin', role: 'admin' as const, displayName: 'Admin' } } })
 
     render(<NavigationBar />)
 
@@ -308,7 +308,7 @@ describe('NavigationBar', () => {
   // 「招待管理」ナビ項目 — admin ロールのみ表示（招待制新規登録・issue 相当）
   // ==========================================================
   test('Given an admin user, renders the 招待管理 link pointing to /admin/invites', () => {
-    mockAuthAs({ view: { kind: 'authenticated', user: { username: 'admin', role: 'admin' as const, displayName: 'Admin', userId: 'u-test' } } })
+    mockAuthAs({ view: { status: 'authenticated', subject: { username: 'admin', role: 'admin' as const, displayName: 'Admin' } } })
 
     render(<NavigationBar />)
 
@@ -316,7 +316,7 @@ describe('NavigationBar', () => {
   })
 
   test('Given a non-admin user, does NOT render the 招待管理 link', () => {
-    mockAuthAs({ view: { kind: 'authenticated', user: { username: 'test', role: 'user' as const, displayName: 'Test User', userId: 'u-test' } } })
+    mockAuthAs({ view: { status: 'authenticated', subject: { username: 'test', role: 'user' as const, displayName: 'Test User' } } })
 
     render(<NavigationBar />)
 
@@ -324,7 +324,7 @@ describe('NavigationBar', () => {
   })
 
   test('Given an admin user, 招待管理 link immediately follows the おすすめサイト管理 link', () => {
-    mockAuthAs({ view: { kind: 'authenticated', user: { username: 'admin', role: 'admin' as const, displayName: 'Admin', userId: 'u-test' } } })
+    mockAuthAs({ view: { status: 'authenticated', subject: { username: 'admin', role: 'admin' as const, displayName: 'Admin' } } })
 
     render(<NavigationBar />)
 

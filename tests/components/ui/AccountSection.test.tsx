@@ -43,11 +43,12 @@ vi.mock('@/lib/platform/webauthn', async () => {
   }
 })
 
-const MOCK_USER = { username: 'alice', role: 'user' as const, displayName: 'Alice', userId: 'u-alice' }
+const MOCK_SUBJECT = { username: 'alice', role: 'user' as const, displayName: 'Alice' }
+const MOCK_USER = { ...MOCK_SUBJECT, userId: 'u-alice' }
 
 vi.mock('@/contexts/AuthProvider', () => ({
   useAuth: vi.fn(() => ({
-    view: { kind: 'authenticated', user: MOCK_USER },
+    view: { status: 'authenticated', subject: MOCK_SUBJECT },
     logout: mockLogout,
     refreshMe: mockRefreshMe,
     loginWithPasskey: vi.fn(),
@@ -725,7 +726,7 @@ describe('AccountSection — admin metrics link (ADR-075)', () => {
     vi.mocked(useAuth).mockReturnValue({
       session: { kind: 'authenticated', user: MOCK_USER },
       retry: vi.fn(),
-      view: { kind: 'authenticated', user: MOCK_USER },
+      view: { status: 'authenticated', subject: MOCK_SUBJECT },
       login: vi.fn(),
       logout: mockLogout,
       register: vi.fn(),
@@ -740,7 +741,7 @@ describe('AccountSection — admin metrics link (ADR-075)', () => {
     vi.mocked(useAuth).mockReturnValue({
       session: { kind: 'authenticated', user: { username: 'admin', role: 'admin', displayName: 'Admin', userId: 'u-admin' } },
       retry: vi.fn(),
-      view: { kind: 'authenticated', user: { username: 'admin', role: 'admin', displayName: 'Admin', userId: 'u-admin' } },
+      view: { status: 'authenticated', subject: { username: 'admin', role: 'admin', displayName: 'Admin' } },
       login: vi.fn(),
       logout: mockLogout,
       register: vi.fn(),

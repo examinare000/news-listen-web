@@ -10,7 +10,7 @@ const authStatusOverride = vi.hoisted(() => ({ current: 'unauthenticated' }))
 
 vi.mock('@/contexts/AuthProvider', () => ({
   useAuth: () => ({
-    view: { kind: authStatusOverride.current === 'authenticated' ? 'authenticated' : 'anonymous', user: null },
+    view: { status: authStatusOverride.current === 'authenticated' ? 'authenticated' : 'anonymous', subject: null },
     login: vi.fn(),
     logout: vi.fn(),
     register,

@@ -9,6 +9,6 @@ import { useWebPushSubscription } from '@/hooks/useWebPushSubscription'
  */
 export function PushReregistration() {
   const { view } = useAuth()
-  useWebPushSubscription({ authStatus: view.kind === 'authenticated' ? 'authenticated' : 'unknown' })
+  useWebPushSubscription({ authStatus: view.status === 'authenticated' ? 'authenticated' : 'unknown' })
   return null
 }

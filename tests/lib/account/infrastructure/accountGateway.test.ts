@@ -1,4 +1,4 @@
-// Account infrastructure の accountGateway: port AccountGateway を ApiGateway の上に実装する（DTO → AuthSessionUser・SessionRow・PasskeyRow・{ revoked }、options の JSON.parse）。
+// Account infrastructure の accountGateway: port AccountGateway を ApiGateway の上に実装する（DTO → Subject・SessionRow・PasskeyRow・{ revoked }、options の JSON.parse）。
 // path・method・body は lib/api/auth.ts のまま。失敗の ApiFailure は同じ object を返す。
 // adapter のテスト: `createGatewayDouble` を使い、domain・application の値は import しない（期待値は literal ＋ `import type`）。
 //

@@ -30,7 +30,7 @@ function start(run: () => void | Promise<void>): Promise<void> | null {
 
 export function createSubjectCleanup(
   steps: SubjectCleanupSteps,
-): (subject: Subject, options: { readonly audio: boolean }) => Promise<CleanupResult> {
+): (subject: Pick<Subject, 'userId'>, options: { readonly audio: boolean }) => Promise<CleanupResult> {
   return (subject, options) => {
     const failed = new Set<Step>()
     let playback: Promise<void> | null = null

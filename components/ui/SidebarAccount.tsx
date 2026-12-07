@@ -13,14 +13,14 @@ export function SidebarAccount() {
   const { view } = useAuth()
 
   // 認証済み以外は何も描画しない
-  if (view.kind !== 'authenticated' || !view.user) {
+  if (view.status !== 'authenticated' || !view.subject) {
     return null
   }
 
   return (
     <div className="sidebar-account">
       <div className="sidebar-account-label">
-        {formatAuthUserLabel(view.user)}
+        {formatAuthUserLabel(view.subject)}
       </div>
       <LogoutButton />
     </div>

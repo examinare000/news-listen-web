@@ -73,10 +73,10 @@ function SignupForm() {
 
   // 既にログイン済み（＝このフォーム経由ではなく元から有効なセッション）ならフィード側へ。
   useEffect(() => {
-    if (view.kind === 'authenticated' && !justRegisteredRef.current) {
+    if (view.status === 'authenticated' && !justRegisteredRef.current) {
       router.replace('/feed')
     }
-  }, [view.kind, router])
+  }, [view.status, router])
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
@@ -122,7 +122,7 @@ function SignupForm() {
     }
   }
 
-  if (view.kind === 'authenticated') {
+  if (view.status === 'authenticated') {
     // /feed への replace 待ち。フォームの二重表示・二重送信を避けるため何も描画しない。
     return null
   }

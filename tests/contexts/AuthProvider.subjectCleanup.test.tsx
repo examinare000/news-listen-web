@@ -38,7 +38,7 @@ function Consumer() {
   const { view, logout, refreshMe } = useAuth()
   return (
     <div>
-      <span data-testid="status">{view.kind}</span>
+      <span data-testid="status">{view.status}</span>
       <button onClick={() => void logout()}>logout</button>
       <button onClick={() => void refreshMe()}>refresh</button>
     </div>

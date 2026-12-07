@@ -1,16 +1,8 @@
-import type { UserRole } from './role'
+import type { Subject } from './subject'
 
 // 認証状態の判別共用体と遷移（web-contract-18 / web-dec-66〜71）。
 // どの状態からも全事象を受ける（禁止遷移なし）。次状態は事象だけで決まる。ただし expired だけは直前の状態にも依る。
 // react・@/lib/api/dto・HTTP status を持たない純関数。
-
-export interface AuthSessionUser {
-  readonly username: string
-  readonly role: UserRole
-  readonly displayName: string
-  /** backend の user_id。欠落・形式不正は null（主体別の資産を使えない）。 */
-  readonly userId: string | null
-}
 
 export interface AuthFailure {
   readonly reason: 'network' | 'server' | 'unknown'
@@ -18,15 +10,15 @@ export interface AuthFailure {
 
 export type AuthSession =
   | { readonly kind: 'resolving' }
-  | { readonly kind: 'authenticated'; readonly user: AuthSessionUser }
+  | { readonly kind: 'authenticated'; readonly user: Subject }
   | { readonly kind: 'anonymous' }
   | { readonly kind: 'unavailable'; readonly failure: AuthFailure }
 
 export type AuthEvent =
-  | { readonly type: 'resolved'; readonly user: AuthSessionUser }
+  | { readonly type: 'resolved'; readonly user: Subject }
   | { readonly type: 'unauthorized' }
   | { readonly type: 'failed'; readonly failure: AuthFailure }
-  | { readonly type: 'signedIn'; readonly user: AuthSessionUser }
+  | { readonly type: 'signedIn'; readonly user: Subject }
   | { readonly type: 'retry' }
   | { readonly type: 'loggedOut' }
   | { readonly type: 'expired' }
@@ -35,8 +27,8 @@ export const RESOLVING_SESSION: AuthSession = Object.freeze({ kind: 'resolving' 
 
 const ANONYMOUS_SESSION: AuthSession = Object.freeze({ kind: 'anonymous' })
 
-function authenticated(user: AuthSessionUser): AuthSession {
-  const copy: AuthSessionUser = Object.freeze({
+function authenticated(user: Subject): AuthSession {
+  const copy: Subject = Object.freeze({
     username: user.username,
     role: user.role,
     displayName: user.displayName,
