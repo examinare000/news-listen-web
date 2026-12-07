@@ -1931,3 +1931,25 @@ describe('requestResume・chooseResume（ADR-109 決定 11・12 / shared-sync-10
     })
   })
 })
+
+describe('playbackView の duration', () => {
+  test('cq-084 C4 — 総時間がまだ無い読み込み中は episode の長さを返し、長さも無ければ 0', async () => {
+    const loading = createWorld()
+    loading.catalog.set('r', playable('r', { durationSeconds: 300 }))
+
+    expect(await loading.coordinator.startEpisode('r')).toEqual({ ok: true })
+
+    expect(stateOf(loading).status).toBe('loading')
+    expect(loading.coordinator.playbackView().duration).toBe(300)
+
+    // 対照: 取得前の失敗では episode の長さが分からない。
+    const unknown = createWorld()
+    await playingWithQueue(unknown, 'a', 'b')
+    unknown.fetchFailures.add('b')
+    await endPlayback(unknown)
+
+    expect(stateOf(unknown).status).toBe('errored')
+    expect(unknown.coordinator.nowPlaying()?.durationSeconds).toBeNull()
+    expect(unknown.coordinator.playbackView().duration).toBe(0)
+  })
+})
