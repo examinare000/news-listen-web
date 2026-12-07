@@ -12,6 +12,8 @@ import type { Result } from '@/lib/shared/result'
 
 type PatchResult = Result<void, ApiFailure>
 
+const SPEED_ID = 'defaultPlaybackSpeed'
+
 interface Deferred {
   resolve(value: PatchResult): void
   reject(reason: unknown): void
@@ -24,22 +26,27 @@ interface LocalSet {
 }
 
 /**
- * patch の呼出ごとに保留した Promise を作り、テストの側で決着させる fake。get は呼ばれたら記録して reject する。
- * localSettings.set と patch の呼出は共有の順序ログ（order）へ積む。
+ * patch の呼出ごとに保留した Promise を作り、テストの側で決着させる fake。gateway の get は呼ばれたら記録して reject する。
+ * localSettings は値を持つ（get は seed か set 済みの値、無ければ default）。seed は記述子の id を key にする。
+ * localSettings.set と patch の呼出は共有の順序ログ（order）へ積む。localSettings.get は順序ログに混ぜず localGets へ積む。
  */
-function harness() {
+function harness(seed: Readonly<Record<string, unknown>> = {}) {
   const patches: PreferencesPatch[] = []
   const pending: Deferred[] = []
   const getCalls: string[] = []
   const order: string[] = []
   const localSets: LocalSet[] = []
+  const localGets: string[] = []
+  const values = new Map<string, unknown>(Object.entries(seed))
   const localSettings: Pick<LocalSettings, 'get' | 'set'> = {
-    get: () => {
-      throw new Error('get は command から呼ばれない')
+    get: (setting) => {
+      localGets.push(setting.id)
+      return values.has(setting.id) ? setting.normalize(values.get(setting.id)) : setting.default
     },
     set: (setting, value) => {
       order.push('set')
       localSets.push({ id: setting.id, value })
+      values.set(setting.id, value)
     },
   }
   const gateway: PreferencesGateway = {
@@ -55,7 +62,9 @@ function harness() {
       })
     },
   }
-  return { gateway, localSettings, patches, pending, getCalls, order, localSets }
+  const speed = () => values.get(SPEED_ID)
+  const setValues = () => localSets.map((s) => s.value)
+  return { gateway, localSettings, patches, pending, getCalls, order, localSets, localGets, speed, setValues }
 }
 
 const OK: PatchResult = { ok: true, value: undefined }
@@ -240,8 +249,6 @@ describe('setWeeklyGoal (web-cmd-prefs-03)', () => {
   })
 })
 
-const SPEED_ID = 'defaultPlaybackSpeed'
-
 describe('setDefaultPlaybackSpeed: 端末へ即時、続けて保存 (web-cmd-prefs-04・web-dec-12)', () => {
   test('web-cmd-prefs-04: web-dec-12: 端末へ先に set（記述子と 1.5）し、続けて patch を { kind: defaultPlaybackSpeed, value: 1.5 } で 1 回。get は呼ばない', async () => {
     const { gateway, localSettings, patches, pending, getCalls, order, localSets } = harness()
@@ -339,31 +346,138 @@ describe('setDefaultPlaybackSpeed: 結果は 3 通り (web-cmd-prefs-04・web-de
   })
 })
 
-describe('setDefaultPlaybackSpeed: command は registry を戻さない (web-dec-132)', () => {
-  test('web-dec-132: 失敗・reject・stale のどの結果でも、端末への set は要求ごとに 1 回だけ（戻しの書込が無い）', async () => {
-    const { gateway, localSettings, pending, localSets } = harness()
+describe('setDefaultPlaybackSpeed: 最新の要求の失敗で変更前の値へ戻す (web-dec-212)', () => {
+  test('web-dec-212: 最新の要求の API 失敗は、変更前の値へ戻してから同じ failure の ok: false を返す', async () => {
+    const { gateway, localSettings, pending, speed, setValues } = harness({ [SPEED_ID]: 1.25 })
     const commands = createPreferencesCommands({ gateway, localSettings })
 
-    const failed = commands.setDefaultPlaybackSpeed(1.25)
+    const result = commands.setDefaultPlaybackSpeed(1.5)
+    // 結果を受け取った時点の端末を写す（戻しが結果より後へ遅れないことを見る）。
+    const atSettle = result.then((settled) => ({ settled, sets: setValues(), speed: speed() }))
     pending[0].resolve({ ok: false, failure: SERVER_FAILURE })
+
+    const observed = await atSettle
+    expect(observed.settled.ok).toBe(false)
+    if (observed.settled.ok) return
+    expect(observed.settled.failure).toBe(SERVER_FAILURE)
+    expect(observed.sets).toEqual([1.5, 1.25])
+    expect(observed.speed).toBe(1.25)
+  })
+
+  test('web-dec-212: 最新の要求の reject は、変更前の値へ戻してから同じ例外で reject する', async () => {
+    const { gateway, localSettings, pending, speed, setValues } = harness({ [SPEED_ID]: 1.25 })
+    const commands = createPreferencesCommands({ gateway, localSettings })
+    const networkError = new Error('network down')
+
+    const result = commands.setDefaultPlaybackSpeed(1.5)
+    const atSettle = result.then(
+      () => null,
+      (error: unknown) => ({ error, sets: setValues(), speed: speed() }),
+    )
+    pending[0].reject(networkError)
+
+    const observed = await atSettle
+    expect(observed?.error).toBe(networkError)
+    expect(observed?.sets).toEqual([1.5, 1.25])
+    expect(observed?.speed).toBe(1.25)
+  })
+
+  test.each<[string, (first: Deferred) => void]>([
+    ['API 失敗', (first) => first.resolve({ ok: false, failure: SERVER_FAILURE })],
+    ['reject', (first) => first.reject(new Error('late failure'))],
+  ])('web-dec-212・web-dec-14: 後の要求の成功後に届く先の要求の %s は、端末へ何も書かない', async (_label, settleFirst) => {
+    const { gateway, localSettings, pending, speed, setValues } = harness({ [SPEED_ID]: 1.25 })
+    const commands = createPreferencesCommands({ gateway, localSettings })
+
+    const first = commands.setDefaultPlaybackSpeed(1.5)
+    const second = commands.setDefaultPlaybackSpeed(1.75)
+    pending[1].resolve(OK)
+    await second
+    settleFirst(pending[0])
+
+    expect(await first).toEqual(STALE)
+    expect(setValues()).toEqual([1.5, 1.75])
+    expect(speed()).toBe(1.75)
+  })
+
+  test('web-dec-212・web-dec-14: 後の要求の決着前に届く先の要求の失敗も、端末へ何も書かない', async () => {
+    const { gateway, localSettings, pending, speed, setValues } = harness({ [SPEED_ID]: 1.25 })
+    const commands = createPreferencesCommands({ gateway, localSettings })
+
+    const first = commands.setDefaultPlaybackSpeed(1.5)
+    const second = commands.setDefaultPlaybackSpeed(1.75)
+    pending[0].resolve({ ok: false, failure: SERVER_FAILURE })
+    expect(await first).toEqual(STALE)
+    pending[1].resolve(OK)
+
+    expect(await second).toEqual({ ok: true, value: { stale: false } })
+    expect(setValues()).toEqual([1.5, 1.75])
+    expect(speed()).toBe(1.75)
+  })
+
+  test('web-dec-212: 続けて変えた後の要求の失敗は、その要求が書く直前の値（先の要求が書いた値）へ戻す', async () => {
+    const { gateway, localSettings, pending, speed, setValues } = harness({ [SPEED_ID]: 1.25 })
+    const commands = createPreferencesCommands({ gateway, localSettings })
+
+    const first = commands.setDefaultPlaybackSpeed(1.5)
+    pending[0].resolve(OK)
+    await first
+    const second = commands.setDefaultPlaybackSpeed(1.75)
+    pending[1].resolve({ ok: false, failure: SERVER_FAILURE })
+
+    expect((await second).ok).toBe(false)
+    expect(setValues()).toEqual([1.5, 1.75, 1.5])
+    expect(speed()).toBe(1.5)
+  })
+
+  test('web-dec-212: 最新の要求の成功は、端末への書込が新しい値の 1 回だけ', async () => {
+    const { gateway, localSettings, pending, speed, setValues } = harness({ [SPEED_ID]: 1.25 })
+    const commands = createPreferencesCommands({ gateway, localSettings })
+
+    const result = commands.setDefaultPlaybackSpeed(1.5)
+    pending[0].resolve(OK)
+
+    expect(await result).toEqual({ ok: true, value: { stale: false } })
+    expect(setValues()).toEqual([1.5])
+    expect(speed()).toBe(1.5)
+  })
+})
+
+describe('setDefaultDifficulty・setWeeklyGoal は端末を読み書きしない (web-rule-prefs-03・web-cmd-prefs-03)', () => {
+  test('web-cmd-prefs-02・web-cmd-prefs-03: 成功・API 失敗・reject・stale のどの結果でも、端末の読み書きは 0 回', async () => {
+    const { gateway, localSettings, pending, localGets, localSets, speed } = harness({ [SPEED_ID]: 1.25 })
+    const commands = createPreferencesCommands({ gateway, localSettings })
+    const failure: PatchResult = { ok: false, failure: SERVER_FAILURE }
+
+    const succeeded = commands.setDefaultDifficulty('eiken_p1')
+    pending[0].resolve(OK)
+    await succeeded
+    const failed = commands.setDefaultDifficulty('ielts_7')
+    pending[1].resolve(failure)
     await failed
-    expect(localSets).toEqual([{ id: SPEED_ID, value: 1.25 }])
-
-    const rejected = commands.setDefaultPlaybackSpeed(1.5)
-    pending[1].reject(new Error('network down'))
-    await expect(rejected).rejects.toThrow('network down')
-    expect(localSets).toEqual([
-      { id: SPEED_ID, value: 1.25 },
-      { id: SPEED_ID, value: 1.5 },
-    ])
-
-    const stale = commands.setDefaultPlaybackSpeed(1.75)
-    const latest = commands.setDefaultPlaybackSpeed(2)
-    pending[2].resolve({ ok: false, failure: SERVER_FAILURE })
-    pending[3].resolve(OK)
+    const rejected = commands.setDefaultDifficulty('eiken_p1').catch(() => 'rejected')
+    pending[2].reject(new Error('network down'))
+    await rejected
+    const stale = commands.setDefaultDifficulty('ielts_7')
+    const latest = commands.setDefaultDifficulty('eiken_p1')
+    pending[4].resolve(OK)
+    await latest
+    pending[3].resolve(failure)
     expect(await stale).toEqual(STALE)
-    expect(await latest).toEqual({ ok: true, value: { stale: false } })
-    expect(localSets.map((s) => s.value)).toEqual([1.25, 1.5, 1.75, 2])
+
+    const goalSucceeded = commands.setWeeklyGoal(3)
+    pending[5].resolve(OK)
+    await goalSucceeded
+    const goalFailed = commands.setWeeklyGoal(5)
+    pending[6].resolve(failure)
+    await goalFailed
+    const goalRejected = commands.setWeeklyGoal(7).catch(() => 'rejected')
+    pending[7].reject(new Error('network down'))
+    expect(await goalRejected).toBe('rejected')
+
+    expect(localGets).toEqual([])
+    expect(localSets).toEqual([])
+    expect(speed()).toBe(1.25)
   })
 })
 
