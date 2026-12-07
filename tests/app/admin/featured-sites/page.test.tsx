@@ -398,6 +398,35 @@ describe('AdminFeaturedSitesPage の送信条件', () => {
     return () => resolve({ ok: true, value: {} })
   }
 
+  // 呼んだ後の一覧の GET を、resolve を呼ぶまで未解決にする。
+  // 初回の読み込み中は行が無いため、行のボタンの「読み込み中」は取り直しでしか作れない。
+  function holdListReload() {
+    let resolve: (value: Result<unknown, ApiFailure>) => void = () => {}
+    const pending = new Promise<Result<unknown, ApiFailure>>((r) => {
+      resolve = r
+    })
+    gw.respondWith('GET', SITES_PATH, () => pending)
+    return () =>
+      resolve({
+        ok: true,
+        value: {
+          sites: [
+            { id: 'hn', name: 'Hacker News', url: 'https://news.ycombinator.com', order: 0 },
+            { id: 'rss', name: 'RSS Feed', url: 'https://example.com/rss', order: 1 },
+            { id: 'third', name: 'Third Source', url: 'https://third.example.com', order: 2 },
+          ],
+        },
+      })
+  }
+
+  // 作成の成功で一覧の取り直しを起こす
+  async function createSite() {
+    gw.respond('POST', SITES_PATH, { ok: true, value: { id: 'new', name: 'New Site', url: 'https://newsite.com' } })
+    await userEvent.type(screen.getByLabelText('サイト名'), 'New Site')
+    await userEvent.type(screen.getByLabelText('URL'), 'https://newsite.com')
+    await userEvent.click(screen.getByRole('button', { name: '追加' }))
+  }
+
   test.each([
     ['サイト名だけ空', '', 'https://newsite.com'],
     ['URL だけ空', 'New Site', ''],
@@ -474,6 +503,26 @@ describe('AdminFeaturedSitesPage の送信条件', () => {
     await waitFor(() => expect(callsTo('PUT', sitePath('hn'))).toHaveLength(1))
   })
 
+  test('cq-029 C4: 一覧の読み込み中は保存ボタンが無効で更新の PUT を送らず、読み込み後に有効へ戻る', async () => {
+    gw.respond('PUT', sitePath('hn'), { ok: true, value: {} })
+    renderPage()
+    await waitFor(() => expect(screen.getByText('RSS Feed')).toBeInTheDocument())
+    await userEvent.click(screen.getByRole('button', { name: 'Hacker News を編集' }))
+    const resolveReload = holdListReload()
+    await createSite()
+
+    await waitFor(() => expect(callsTo('GET', SITES_PATH)).toHaveLength(2))
+    expect(screen.getByRole('button', { name: '保存' })).toBeDisabled()
+    await userEvent.click(screen.getByRole('button', { name: '保存' }))
+    expect(callsTo('PUT', sitePath('hn'))).toHaveLength(0)
+
+    resolveReload()
+
+    await waitFor(() => expect(screen.getByRole('button', { name: '保存' })).not.toBeDisabled())
+    await userEvent.click(screen.getByRole('button', { name: '保存' }))
+    await waitFor(() => expect(callsTo('PUT', sitePath('hn'))).toHaveLength(1))
+  })
+
   test('cq-030 C1: 削除の DELETE は確認を確定してから送る', async () => {
     gw.respond('DELETE', sitePath('hn'), { ok: true, value: { status: 'deleted', id: 'hn' } })
     renderPage()
@@ -527,5 +576,85 @@ describe('AdminFeaturedSitesPage の送信条件', () => {
       for (const name of inner) expect(button(name), name).not.toBeDisabled()
     })
     for (const name of edges) expect(button(name), name).toBeDisabled()
+  })
+
+  test('cq-031 C6: 一覧の読み込み中は上下ボタンがすべて無効で並べ替えを送らず、読み込み後に端以外が有効へ戻る', async () => {
+    gw.respond('PUT', sitePath('rss'), { ok: true, value: {} })
+    gw.respond('PUT', sitePath('third'), { ok: true, value: {} })
+    renderPage()
+    await waitFor(() => expect(screen.getByText('RSS Feed')).toBeInTheDocument())
+
+    const button = (name: string) => screen.getByRole('button', { name })
+    const inner = [
+      'Hacker News を下へ移動',
+      'RSS Feed を上へ移動',
+      'RSS Feed を下へ移動',
+      'Third Source を上へ移動',
+    ]
+    const edges = ['Hacker News を上へ移動', 'Third Source を下へ移動']
+    const puts = () => gw.calls.filter((c) => c.method === 'PUT')
+
+    const resolveReload = holdListReload()
+    await createSite()
+
+    await waitFor(() => expect(callsTo('GET', SITES_PATH)).toHaveLength(2))
+    for (const name of [...inner, ...edges]) expect(button(name), name).toBeDisabled()
+    await userEvent.click(button('RSS Feed を下へ移動'))
+    expect(puts()).toEqual([])
+
+    resolveReload()
+
+    await waitFor(() => {
+      for (const name of inner) expect(button(name), name).not.toBeDisabled()
+    })
+    for (const name of edges) expect(button(name), name).toBeDisabled()
+    await userEvent.click(button('RSS Feed を下へ移動'))
+    await waitFor(() =>
+      expect(puts()).toContainEqual({
+        method: 'PUT',
+        path: sitePath('third'),
+        body: expect.objectContaining({ order: 1 }),
+      }),
+    )
+  })
+
+  // 確認ボタンは disabled を持たないため、ダイアログを開いたまま処理が始まると handler の guard だけが止める
+  test.each([
+    [
+      '並べ替え中',
+      async () => {
+        const resolve = holdReorderPuts()
+        await userEvent.click(screen.getByRole('button', { name: 'RSS Feed を下へ移動' }))
+        return resolve
+      },
+    ],
+    [
+      '一覧の読み込み中',
+      async () => {
+        const resolve = holdListReload()
+        await createSite()
+        return resolve
+      },
+    ],
+  ])('cq-030 C2: %sは削除の確認を確定しても DELETE を送らず、解決後は送る', async (_label, startBusy) => {
+    gw.respond('DELETE', sitePath('hn'), { ok: true, value: { status: 'deleted', id: 'hn' } })
+    renderPage()
+    await waitFor(() => expect(screen.getByText('RSS Feed')).toBeInTheDocument())
+    await userEvent.click(screen.getByRole('button', { name: 'Hacker News を削除' }))
+    const finishBusy = await startBusy()
+    await waitFor(() => expect(screen.getByRole('button', { name: '追加' })).toBeDisabled())
+
+    await userEvent.click(screen.getByRole('button', { name: '確認' }))
+    expect(callsTo('DELETE', sitePath('hn'))).toHaveLength(0)
+
+    finishBusy()
+
+    await waitFor(() => expect(screen.getByRole('button', { name: '追加' })).not.toBeDisabled())
+    await userEvent.click(screen.getByRole('button', { name: '確認' }))
+    await waitFor(() =>
+      expect(callsTo('DELETE', sitePath('hn'))).toEqual([
+        { method: 'DELETE', path: sitePath('hn'), body: undefined },
+      ]),
+    )
   })
 })
