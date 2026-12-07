@@ -6,7 +6,7 @@
 // RED 理由（実装前）: `@/lib/preferences/application/localSettings` が無い（module not found）。
 import { describe, expect, test, vi } from 'vitest'
 import { createLocalSettings } from '@/lib/preferences/application/localSettings'
-import type { LocalSettingsStorage } from '@/lib/preferences/application/ports'
+import type { LocalSettingsStore } from '@/lib/preferences/application/ports'
 import {
   defaultPlaybackSpeed,
   theme,
@@ -14,7 +14,7 @@ import {
 } from '@/lib/preferences/domain/settings'
 import type { SettingDescriptor } from '@/lib/preferences/domain/settings'
 
-interface FakeStorage extends LocalSettingsStorage {
+interface FakeStorage extends LocalSettingsStore {
   readonly saved: Map<string, unknown>
   readonly reads: string[]
   readonly writes: string[]
@@ -54,7 +54,7 @@ function createFakeStorage(
 
 const REGISTERED = [timeFormat, theme, defaultPlaybackSpeed] as const
 
-function build(storage: LocalSettingsStorage) {
+function build(storage: LocalSettingsStore) {
   return createLocalSettings({ storage, settings: REGISTERED })
 }
 

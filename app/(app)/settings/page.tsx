@@ -172,17 +172,14 @@ export default function SettingsPage() {
     }
   }
 
-  // 端末へは command が即時に書く。保存に失敗したら registry を変更前の値へ戻す（stale な結果は何もしない）。
+  // 端末への書込と失敗時の戻しは command（web-dec-212）。ここは失敗の toast だけを出す（stale な結果は何もしない）。
   async function handleSpeedChange(newSpeed: PlaybackSpeed) {
-    const previousSpeed = get(defaultPlaybackSpeed)
     try {
       const result = await commands.setDefaultPlaybackSpeed(newSpeed)
       if (!result.ok) {
-        set(defaultPlaybackSpeed, previousSpeed)
         showToast('再生速度の保存に失敗しました', 'error')
       }
     } catch {
-      set(defaultPlaybackSpeed, previousSpeed)
       showToast('再生速度の保存に失敗しました', 'error')
     }
   }

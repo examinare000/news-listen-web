@@ -2,7 +2,7 @@
 // Preferences の command / query の分離（web-check-07）。
 // (a) PreferencesCommands の入口 = {setDefaultDifficulty, setDefaultPlaybackSpeed, setWeeklyGoal}、PreferencesQueries の入口 = {getServerPreferences}。型の等価と実行時の両方で過不足なく一致する。
 //     deps は command が gateway・localSettings、query は gateway だけ（registry の get・set・ready・clearSubjectScoped は数えない）。
-// (b) 呼出を記録する手書きの PreferencesGateway の fake を渡し、query を呼んでも記録は get だけ（patch は 0 回）。command は patch だけを記録し get は呼ばない。
+// (b) 呼出を記録する手書きの PreferencesGateway の fake を渡し、query を呼んでも記録は get だけ（patch は 0 回）。command は gateway の patch だけを記録し gateway の get は呼ばない（端末の値の読み書きは記録しない）。
 // (c) command の戻り値はリードモデルでない（setDefaultDifficulty・setDefaultPlaybackSpeed は { stale }、setWeeklyGoal は void）。
 // 型の等価は `npm run typecheck` が検査する（等価でなければ代入が TS2322 で落ちる）。実行時の検査は vitest が行う。
 // createPreferencesGateway・createGatewayDouble は import しない（unit が infrastructure を値で import すると forbiddenDependency になる）。
@@ -13,7 +13,8 @@ import { createPreferencesCommands } from '@/lib/preferences/application/command
 import type { PreferencesCommands } from '@/lib/preferences/application/commands'
 import { createPreferencesQueries } from '@/lib/preferences/application/queries'
 import type { PreferencesQueries } from '@/lib/preferences/application/queries'
-import type { LocalSettingsPort, PreferencesGateway } from '@/lib/preferences/application/ports'
+import type { LocalSettings } from '@/lib/preferences/application/localSettings'
+import type { PreferencesGateway } from '@/lib/preferences/application/ports'
 import type { ServerPreferencesView } from '@/lib/preferences/application/readModels'
 import type { ApiFailure } from '@/lib/shared/apiFailure'
 import type { Result } from '@/lib/shared/result'
@@ -65,8 +66,14 @@ function harness() {
       return Promise.resolve({ ok: true, value: undefined })
     },
   }
-  // 端末への書込は no-op（このファイルは入口と呼び先の過不足だけを見る）。
-  const localSettings: LocalSettingsPort = { get: () => { throw new Error('get は command から呼ばれない') }, set: () => {} }
+  // 端末の値は持つだけで calls へ積まない（このファイルは入口と gateway の呼び先の過不足だけを見る）。
+  const values = new Map<string, unknown>()
+  const localSettings: Pick<LocalSettings, 'get' | 'set'> = {
+    get: (setting) => (values.has(setting.id) ? setting.normalize(values.get(setting.id)) : setting.default),
+    set: (setting, value) => {
+      values.set(setting.id, value)
+    },
+  }
   return { gateway, localSettings, calls }
 }
 
