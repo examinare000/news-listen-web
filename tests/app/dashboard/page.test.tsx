@@ -196,6 +196,24 @@ describe('DashboardPage — display', () => {
     expect(screen.queryByText(/未達|失敗|あと.*本/)).not.toBeInTheDocument()
   })
 
+  test('web-acceptance-03/finding-02: 週ごとの履歴のメーターは、目標超え・目標 0 を含めて比の幅で描く', async () => {
+    const history = [
+      { week: '2026-W27', goal: 5, completed: 4 },
+      { week: '2026-W28', goal: 3, completed: 5 },
+      { week: '2026-W29', goal: 0, completed: 0 },
+      { week: '2026-W30', goal: 0, completed: 2 },
+    ]
+    respondDashboard({ ...POPULATED_DASHBOARD, weekly_goal: { ...POPULATED_DASHBOARD.weekly_goal, history } })
+
+    renderDashboard()
+
+    await screen.findByText('今週 3/5 本')
+    const transforms = history.map(
+      ({ week }) => screen.getByRole('meter', { name: `${week}の実績` }).querySelector('span')?.style.transform,
+    )
+    expect(transforms).toEqual(['scaleX(0.8)', 'scaleX(1)', 'scaleX(0)', 'scaleX(1)'])
+  })
+
   test('renders all seven catalog achievements with unlocked date and subdued locked entries', async () => {
     respondDashboard(POPULATED_DASHBOARD)
 

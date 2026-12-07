@@ -5,12 +5,7 @@ import { timeFormat } from '@/lib/preferences/domain/settings'
 import { Menu } from '@/components/ui/Menu'
 import { DIFFICULTY_LABELS } from '@/components/ui/DifficultyBadge'
 import type { ArticleCardView } from '@/lib/catalog/application/readModels'
-import type { DifficultyLevel } from '@/lib/shared/difficulty'
-
-// DIFFICULTY_LABELS のキー順（toeic_600 → ... → eiken_p1）をメニュー表示順として使う。
-// WHY: 難易度の並びを別途配列で複製すると表示順の二重管理になるため、
-// 既存のラベル定義（Record）のキー順を単一の正本として再利用する。
-const DIFFICULTY_MENU_ORDER = Object.keys(DIFFICULTY_LABELS) as DifficultyLevel[]
+import { DIFFICULTY_LEVELS, type DifficultyLevel } from '@/lib/shared/difficulty'
 
 interface ArticleCardProps {
   article: ArticleCardView
@@ -173,7 +168,8 @@ export function ArticleCard({
                 triggerContent={<span aria-hidden="true">▾</span>}
                 triggerClassName="action-btn"
                 disabled={busy}
-                items={DIFFICULTY_MENU_ORDER.map((difficulty) => ({
+                // WHY: 項目と順は難易度の値域が決める。ラベル表は表示名を引くためだけに使う。
+                items={DIFFICULTY_LEVELS.map((difficulty) => ({
                   key: difficulty,
                   label: DIFFICULTY_LABELS[difficulty],
                   onSelect: () => onStar(article.id, difficulty),
