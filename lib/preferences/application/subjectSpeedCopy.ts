@@ -1,6 +1,6 @@
 // 既定の再生速度の写し（web-dec-130）。サーバーの値を端末へ写し、主体離脱の後始末が写しの後に走っても
 // 現在の主体の値を消さない（web-dec-205）。写しの印（誰の値を写したか）は値を持たず userId だけを持つ。
-import type { LocalSettingsPort } from '@/lib/preferences/application/ports'
+import type { LocalSettings } from '@/lib/preferences/application/localSettings'
 import type { PreferencesQueries } from '@/lib/preferences/application/queries'
 import { defaultPlaybackSpeed } from '@/lib/preferences/domain/settings'
 
@@ -12,7 +12,7 @@ export interface SubjectSpeedCopy {
 
 export function createSubjectSpeedCopy(deps: {
   readonly queries: Pick<PreferencesQueries, 'getServerPreferences'>
-  readonly local: LocalSettingsPort & { readonly clearSubjectScoped: () => void }
+  readonly local: Pick<LocalSettings, 'get' | 'set' | 'clearSubjectScoped'>
 }): SubjectSpeedCopy {
   const { queries, local } = deps
   let copiedFor: string | null = null
