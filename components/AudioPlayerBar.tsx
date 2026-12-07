@@ -41,7 +41,7 @@ export function AudioPlayerBar() {
   if (nowPlaying === null) return null
 
   const isPlaying = playback.primaryAction === 'pause'
-  const duration = playback.duration || (nowPlaying.durationSeconds ?? 0)
+  const duration = playback.duration
 
   const handlePrimary = (): void => {
     switch (playback.primaryAction) {
