@@ -119,7 +119,7 @@ export function NavigationBar() {
   const pathname = usePathname()
   const { view } = useAuth()
   const { streak, isPulsing } = useStreak()
-  const showAdminLinks = isAdmin(view.user)
+  const showAdminLinks = isAdmin(view.subject)
   const isAdminLinkActive = pathname === '/admin/featured-sites'
   const isInvitesLinkActive = pathname === '/admin/invites'
 

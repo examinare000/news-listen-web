@@ -27,7 +27,7 @@ const memoryStore = (initial: Record<string, string> = {}): KeyValueStore => {
 // NavigationBar.test.tsx と同様にモックして分離する。
 vi.mock('@/contexts/AuthProvider', () => ({
   useAuth: () => ({
-    view: { kind: 'authenticated', user: { username: 'test', role: 'user', displayName: 'Test User' } },
+    view: { status: 'authenticated', subject: { username: 'test', role: 'user', displayName: 'Test User' } },
     logout: vi.fn(),
     login: vi.fn(),
     refreshMe: vi.fn(),

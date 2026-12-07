@@ -449,7 +449,7 @@ describe('web-dec-67 retry: resolving に戻して解決し直す', () => {
 // view・購読・離脱の登録
 // ---------------------------------------------------------------------------
 describe('view: session が同じ間は同じ object（useSyncExternalStore の snapshot）', () => {
-  test('遷移前の 2 回は同じ object、遷移後は別 object で kind が一致する', () => {
+  test('遷移前の 2 回は同じ object、遷移後は別 object で status が一致する', () => {
     const h = makeHarness(authenticated('u-1'))
 
     const first = h.account.view()
@@ -458,9 +458,9 @@ describe('view: session が同じ間は同じ object（useSyncExternalStore の 
     const after = h.account.view()
 
     expect(second).toBe(first)
-    expect(first.kind).toBe('authenticated')
+    expect(first.status).toBe('authenticated')
     expect(after).not.toBe(first)
-    expect(after.kind).toBe('anonymous')
+    expect(after.status).toBe('anonymous')
     expect(h.account.view()).toBe(after)
   })
 })

@@ -174,14 +174,15 @@ describe('validatePassword の戻り値は凍結済み (verifies: ADR-101)', () 
 })
 
 describe('authView は呼ぶたびに別の凍結済みの値で、入力と参照を共有しない (verifies: web-check-06, web-query-account-01)', () => {
-  test('web-check-06 — authenticated・anonymous・unavailable の値が全深さで凍結され、session.user と参照を共有しない', () => {
+  test('web-check-06 — authenticated・anonymous・unavailable の値が全深さで凍結され、subject は session.user と参照を共有しない', () => {
     const user = { username: 'alice', role: 'user' as const, displayName: 'Alice', userId: 'u-alice' }
     const authenticated = authView({ kind: 'authenticated', user })
 
     expectDeeplyFrozen('authenticated', authenticated)
     expectDeeplyFrozen('anonymous', authView({ kind: 'anonymous' }))
     expectDeeplyFrozen('unavailable', authView({ kind: 'unavailable', failure: { reason: 'network' } }))
-    expect(authenticated.user).not.toBe(user)
+    expect(authenticated.subject).not.toBeNull()
+    expect(authenticated.subject).not.toBe(user)
     expect(authView({ kind: 'authenticated', user })).not.toBe(authenticated)
   })
 })

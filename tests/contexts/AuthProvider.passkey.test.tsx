@@ -54,8 +54,8 @@ function callsTo(method: string, path: string) {
 /** passkey ログインボタンをもつ Consumer。port は fake を直接注入。 */
 function PasskeyConsumer() {
   const { view, loginWithPasskey } = useAuth()
-  const status = view.kind === 'authenticated' ? 'authenticated' : view.kind === 'anonymous' ? 'unauthenticated' : 'unknown'
-  const user = view.user
+  const status = view.status === 'authenticated' ? 'authenticated' : view.status === 'anonymous' ? 'unauthenticated' : 'unknown'
+  const user = view.subject
   const [error, setError] = React.useState<string | null>(null)
 
   async function handleClick() {

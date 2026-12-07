@@ -25,7 +25,7 @@ async function setupUseAuth() {
   vi.mocked(useAuth).mockReturnValue({
     session: { kind: 'authenticated', user: { username: 'alice', role: 'user', displayName: 'Alice', userId: 'u-alice' } },
     retry: vi.fn(),
-    view: { kind: 'authenticated', user: { username: 'alice', role: 'user', displayName: 'Alice', userId: 'u-alice' } },
+    view: { status: 'authenticated', subject: { username: 'alice', role: 'user', displayName: 'Alice' } },
     logout: mockLogout,
     login: vi.fn(),
     register: vi.fn(),
