@@ -276,6 +276,8 @@ export function createPlaybackWorld(options: PlaybackWorldOptions = {}) {
     get,
     updatePosition,
     markCompleted,
+    // 端末の記録を読んだかと、どの主体・回で読んだかを見る口（web-slice-oracle-10）。
+    read,
     write,
     flush,
     notified,
