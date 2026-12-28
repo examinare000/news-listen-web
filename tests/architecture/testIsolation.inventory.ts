@@ -121,6 +121,7 @@ const UNIT_TESTS: readonly string[] = [
   'tests/architecture/immutability.notifications.oracle.test.ts',
   'tests/architecture/cqrs.notifications.oracle.test.ts',
   'tests/lib/push/pushRegistration.oracle.test.ts',
+  'tests/lib/playback/application/coordinatorCommands.oracle.test.ts',
 ]
 
 interface ReasonedGroup {
@@ -207,6 +208,11 @@ const INTEGRATION_GROUPS: readonly ReasonedGroup[] = [
     reason:
       'ページを描画し、domain の id の列を差し替えて、画面の表示順がその列に従うことを検証する（page と context と domain の結合が対象）',
     files: ['tests/app/dashboard/page.achievementOrder.test.tsx'],
+  },
+  {
+    reason:
+      '実の PlaybackProvider を gateway の double と結び、次へ送りで前の回の位置が PATCH されることを検証する（context の配線が対象）',
+    files: ['tests/contexts/PlaybackProvider.skipPatch.oracle.test.tsx'],
   },
   {
     reason: 'ページを描画し、API・context・component を結合して画面の挙動を検証する',
@@ -434,13 +440,18 @@ export const SUBJECT_INVENTORY: Readonly<Record<string, readonly string[]>> = {
     'tests/architecture/cqrs.playback.test.ts',
     'tests/architecture/immutability.playback.test.ts',
     'tests/lib/playback/application/coordinator.test.ts',
+    'tests/lib/playback/application/coordinatorCommands.oracle.test.ts',
   ],
   'lib/playback/application/ports.ts': ['tests/lib/playback/ports.test.ts'],
-  'lib/playback/application/positionOutbox.ts': ['tests/lib/playback/application/positionOutbox.test.ts'],
+  'lib/playback/application/positionOutbox.ts': [
+    'tests/lib/playback/application/positionOutbox.test.ts',
+    'tests/lib/playback/application/coordinatorCommands.oracle.test.ts',
+  ],
   'lib/playback/domain/positionRecord.ts': ['tests/lib/playback/domain/positionRecord.test.ts'],
   'lib/playback/application/positionReporter.ts': [
     'tests/lib/playback/application/coordinator.test.ts',
     'tests/lib/playback/application/positionReporter.test.ts',
+    'tests/lib/playback/application/coordinatorCommands.oracle.test.ts',
   ],
   'lib/playback/application/readModels.ts': ['tests/lib/playback/application/readModels.test.ts'],
   'lib/playback/application/resumeAdvisor.ts': ['tests/lib/playback/application/resumeAdvisor.test.ts'],
@@ -450,6 +461,7 @@ export const SUBJECT_INVENTORY: Readonly<Record<string, readonly string[]>> = {
     'tests/lib/playback/application/coordinator.test.ts',
     'tests/lib/playback/session.generation.test.ts',
     'tests/lib/playback/session.test.ts',
+    'tests/lib/playback/application/coordinatorCommands.oracle.test.ts',
   ],
   'lib/playback/domain/queue.ts': [
     'tests/architecture/immutability.playback.test.ts',
