@@ -265,6 +265,10 @@ export function createPlaybackWorld(options: PlaybackWorldOptions = {}) {
     rejectingHas,
     rejectingGets,
     advice,
+    // 控えの呼出は vi.spyOn(w.resumeAdvisor, ...) で観測する（Coordinator と Reporter が同じ object を持つ）。
+    resumeAdvisor,
+    // 端末の記録を直接置くための口（web-slice-oracle-09）。
+    positions,
     start,
     fail,
     fetch,
