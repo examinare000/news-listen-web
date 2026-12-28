@@ -87,6 +87,8 @@ const UNIT_TESTS: readonly string[] = [
   'tests/architecture/cqrs.preferences.test.ts',
   'tests/architecture/cqrs.learning.test.ts',
   'tests/architecture/immutability.learning.test.ts',
+  'tests/architecture/immutability.vocabularyTest.oracle.test.ts',
+  'tests/architecture/cqrs.vocabularyTest.oracle.test.ts',
   'tests/lib/learning/domain/achievements.test.ts',
   'tests/lib/learning/domain/difficultySuggestion.test.ts',
   'tests/lib/learning/domain/quiz.test.ts',
@@ -98,6 +100,7 @@ const UNIT_TESTS: readonly string[] = [
   'tests/lib/learning/application/queries.test.ts',
   'tests/lib/learning/application/readModels.test.ts',
   'tests/lib/learning/application/vocabularyTestSession.test.ts',
+  'tests/lib/learning/application/vocabularyTestSession.oracle.test.ts',
   'tests/lib/preferences/application/commands.test.ts',
   'tests/lib/preferences/application/queries.test.ts',
   'tests/lib/preferences/application/readModels.test.ts',
@@ -499,6 +502,9 @@ export const SUBJECT_INVENTORY: Readonly<Record<string, readonly string[]>> = {
     'tests/lib/learning/application/vocabularyTestSession.test.ts',
     'tests/architecture/cqrs.learning.test.ts',
     'tests/architecture/immutability.learning.test.ts',
+    'tests/lib/learning/application/vocabularyTestSession.oracle.test.ts',
+    'tests/architecture/immutability.vocabularyTest.oracle.test.ts',
+    'tests/architecture/cqrs.vocabularyTest.oracle.test.ts',
   ],
 }
 
