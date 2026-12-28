@@ -114,6 +114,13 @@ const UNIT_TESTS: readonly string[] = [
   'tests/helpers/fakeWebAuthnBrowserPort.test.ts',
   'tests/next.config.test.ts',
   'tests/types/jest-dom-matchers.test.ts',
+  'tests/lib/learning/application/queries.oracle.test.ts',
+  'tests/architecture/immutability.learningQueries.oracle.test.ts',
+  'tests/architecture/cqrs.learningQueries.oracle.test.ts',
+  'tests/lib/notifications/application/commands.oracle.test.ts',
+  'tests/architecture/immutability.notifications.oracle.test.ts',
+  'tests/architecture/cqrs.notifications.oracle.test.ts',
+  'tests/lib/push/pushRegistration.oracle.test.ts',
 ]
 
 interface ReasonedGroup {
@@ -196,6 +203,11 @@ const ADAPTER_GROUPS: readonly ReasonedGroup[] = [
 ]
 
 const INTEGRATION_GROUPS: readonly ReasonedGroup[] = [
+  {
+    reason:
+      'ページを描画し、domain の id の列を差し替えて、画面の表示順がその列に従うことを検証する（page と context と domain の結合が対象）',
+    files: ['tests/app/dashboard/page.achievementOrder.test.tsx'],
+  },
   {
     reason: 'ページを描画し、API・context・component を結合して画面の挙動を検証する',
     files: [
@@ -473,13 +485,20 @@ export const SUBJECT_INVENTORY: Readonly<Record<string, readonly string[]>> = {
   'lib/notifications/application/commands.ts': [
     'tests/architecture/cqrs.notifications.test.ts',
     'tests/lib/notifications/application/commands.test.ts',
+    'tests/lib/notifications/application/commands.oracle.test.ts',
+    'tests/architecture/cqrs.notifications.oracle.test.ts',
   ],
   'lib/notifications/application/ports.ts': [],
-  'lib/notifications/application/pushRegistration.ts': ['tests/lib/push/pushRegistration.test.ts'],
+  'lib/notifications/application/pushRegistration.ts': [
+    'tests/lib/push/pushRegistration.test.ts',
+    'tests/lib/push/pushRegistration.oracle.test.ts',
+  ],
   'lib/notifications/application/queries.ts': [
     'tests/architecture/cqrs.notifications.test.ts',
     'tests/architecture/immutability.notifications.test.ts',
     'tests/lib/notifications/application/queries.test.ts',
+    'tests/architecture/immutability.notifications.oracle.test.ts',
+    'tests/architecture/cqrs.notifications.oracle.test.ts',
   ],
   'lib/notifications/application/readModels.ts': ['tests/lib/notifications/application/readModels.test.ts'],
   'lib/notifications/domain/pushSubscriptionState.ts': [],
@@ -489,11 +508,18 @@ export const SUBJECT_INVENTORY: Readonly<Record<string, readonly string[]>> = {
   'lib/learning/domain/achievements.ts': ['tests/lib/learning/domain/achievements.test.ts'],
   'lib/learning/domain/weeklyGoal.ts': ['tests/lib/learning/domain/weeklyGoal.test.ts'],
   'lib/learning/domain/difficultySuggestion.ts': ['tests/lib/learning/domain/difficultySuggestion.test.ts'],
-  'lib/learning/application/commands.ts': ['tests/lib/learning/application/commands.test.ts', 'tests/architecture/cqrs.learning.test.ts'],
+  'lib/learning/application/commands.ts': [
+    'tests/lib/learning/application/commands.test.ts',
+    'tests/architecture/cqrs.learning.test.ts',
+    'tests/architecture/cqrs.learningQueries.oracle.test.ts',
+  ],
   'lib/learning/application/queries.ts': [
     'tests/lib/learning/application/queries.test.ts',
     'tests/architecture/cqrs.learning.test.ts',
     'tests/architecture/immutability.learning.test.ts',
+    'tests/lib/learning/application/queries.oracle.test.ts',
+    'tests/architecture/immutability.learningQueries.oracle.test.ts',
+    'tests/architecture/cqrs.learningQueries.oracle.test.ts',
   ],
   'lib/learning/application/readModels.ts': ['tests/lib/learning/application/readModels.test.ts'],
   'lib/learning/application/ports.ts': [],
@@ -505,6 +531,7 @@ export const SUBJECT_INVENTORY: Readonly<Record<string, readonly string[]>> = {
     'tests/lib/learning/application/vocabularyTestSession.oracle.test.ts',
     'tests/architecture/immutability.vocabularyTest.oracle.test.ts',
     'tests/architecture/cqrs.vocabularyTest.oracle.test.ts',
+    'tests/architecture/cqrs.learningQueries.oracle.test.ts',
   ],
 }
 
