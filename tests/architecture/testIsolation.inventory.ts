@@ -123,6 +123,9 @@ const UNIT_TESTS: readonly string[] = [
   'tests/lib/push/pushRegistration.oracle.test.ts',
   'tests/lib/playback/application/coordinatorCommands.oracle.test.ts',
   'tests/lib/playback/application/coordinatorResume.oracle.test.ts',
+  'tests/lib/playback/application/coordinatorQueries.oracle.test.ts',
+  'tests/architecture/immutability.playbackStates.oracle.test.ts',
+  'tests/architecture/cqrs.playbackStates.oracle.test.ts',
 ]
 
 interface ReasonedGroup {
@@ -444,12 +447,18 @@ export const SUBJECT_INVENTORY: Readonly<Record<string, readonly string[]>> = {
     'tests/lib/playback/application/coordinator.test.ts',
     'tests/lib/playback/application/coordinatorCommands.oracle.test.ts',
     'tests/lib/playback/application/coordinatorResume.oracle.test.ts',
+    'tests/lib/playback/application/coordinatorQueries.oracle.test.ts',
+    'tests/architecture/immutability.playbackStates.oracle.test.ts',
+    'tests/architecture/cqrs.playbackStates.oracle.test.ts',
   ],
   'lib/playback/application/ports.ts': ['tests/lib/playback/ports.test.ts'],
   'lib/playback/application/positionOutbox.ts': [
     'tests/lib/playback/application/positionOutbox.test.ts',
     'tests/lib/playback/application/coordinatorCommands.oracle.test.ts',
     'tests/lib/playback/application/coordinatorResume.oracle.test.ts',
+    'tests/lib/playback/application/coordinatorQueries.oracle.test.ts',
+    'tests/architecture/immutability.playbackStates.oracle.test.ts',
+    'tests/architecture/cqrs.playbackStates.oracle.test.ts',
   ],
   'lib/playback/domain/positionRecord.ts': ['tests/lib/playback/domain/positionRecord.test.ts'],
   'lib/playback/application/positionReporter.ts': [
@@ -457,9 +466,15 @@ export const SUBJECT_INVENTORY: Readonly<Record<string, readonly string[]>> = {
     'tests/lib/playback/application/positionReporter.test.ts',
     'tests/lib/playback/application/coordinatorCommands.oracle.test.ts',
     'tests/lib/playback/application/coordinatorResume.oracle.test.ts',
+    'tests/lib/playback/application/coordinatorQueries.oracle.test.ts',
+    'tests/architecture/immutability.playbackStates.oracle.test.ts',
+    'tests/architecture/cqrs.playbackStates.oracle.test.ts',
   ],
   'lib/playback/application/readModels.ts': ['tests/lib/playback/application/readModels.test.ts'],
-  'lib/playback/application/resumeAdvisor.ts': ['tests/lib/playback/application/resumeAdvisor.test.ts'],
+  'lib/playback/application/resumeAdvisor.ts': [
+    'tests/lib/playback/application/resumeAdvisor.test.ts',
+    'tests/architecture/cqrs.playbackStates.oracle.test.ts',
+  ],
   'lib/playback/application/session.ts': [
     'tests/architecture/cqrs.playback.test.ts',
     'tests/architecture/immutability.playback.test.ts',
@@ -468,6 +483,9 @@ export const SUBJECT_INVENTORY: Readonly<Record<string, readonly string[]>> = {
     'tests/lib/playback/session.test.ts',
     'tests/lib/playback/application/coordinatorCommands.oracle.test.ts',
     'tests/lib/playback/application/coordinatorResume.oracle.test.ts',
+    'tests/lib/playback/application/coordinatorQueries.oracle.test.ts',
+    'tests/architecture/immutability.playbackStates.oracle.test.ts',
+    'tests/architecture/cqrs.playbackStates.oracle.test.ts',
   ],
   'lib/playback/domain/queue.ts': [
     'tests/architecture/immutability.playback.test.ts',
