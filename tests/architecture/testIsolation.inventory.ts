@@ -102,6 +102,7 @@ const UNIT_TESTS: readonly string[] = [
   'tests/lib/learning/application/vocabularyTestSession.test.ts',
   'tests/lib/learning/application/vocabularyTestSession.oracle.test.ts',
   'tests/lib/preferences/application/commands.test.ts',
+  'tests/lib/preferences/application/commandsOracle.test.ts',
   'tests/lib/preferences/application/queries.test.ts',
   'tests/lib/preferences/application/readModels.test.ts',
   'tests/lib/preferences/application/localSettings.test.ts',
@@ -505,6 +506,7 @@ export const SUBJECT_INVENTORY: Readonly<Record<string, readonly string[]>> = {
   'lib/preferences/application/commands.ts': [
     'tests/architecture/cqrs.preferences.test.ts',
     'tests/lib/preferences/application/commands.test.ts',
+    'tests/lib/preferences/application/commandsOracle.test.ts',
   ],
   'lib/preferences/application/ports.ts': [],
   'lib/preferences/application/queries.ts': [
