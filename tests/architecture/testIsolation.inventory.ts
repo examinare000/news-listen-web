@@ -242,6 +242,7 @@ const INTEGRATION_GROUPS: readonly ReasonedGroup[] = [
       'tests/app/podcast/page.test.tsx',
       'tests/app/privacy/page.test.tsx',
       'tests/app/settings/page.test.tsx',
+      'tests/app/settings/page.oracle.test.tsx',
       'tests/app/signup/page.test.tsx',
       'tests/app/subscriptions/page.test.tsx',
       'tests/app/terms/page.test.tsx',
