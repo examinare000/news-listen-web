@@ -230,6 +230,7 @@ const INTEGRATION_GROUPS: readonly ReasonedGroup[] = [
       'tests/app/admin/featured-sites/page.oracle.test.tsx',
       'tests/app/admin/invites/page.test.tsx',
       'tests/app/admin/invites/page.oracle.test.tsx',
+      'tests/app/admin/invites/page.inputsDisabled.oracle.test.tsx',
       'tests/app/admin/metrics/page.test.tsx',
       'tests/app/admin/metrics/page.oracle.test.tsx',
       'tests/app/admin/users/page.test.tsx',
