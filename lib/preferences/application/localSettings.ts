@@ -9,6 +9,17 @@ export interface LocalSettings {
   readonly version: () => number
 }
 
+// object・配列は複製してから凍結する。元の object（記述子の default・保存先が渡した値）は持ち主のもので、凍結しない。
+// 今の記述子の値は primitive と string の配列だけで、JSON の形を前提に配列と object の 2 つを辿る。
+// SettingDescriptor<T> の型はそれ以外も許すので、Date や Map を値にする記述子を足すときはここも直す。
+function frozenCopy(value: unknown): unknown {
+  if (typeof value !== 'object' || value === null) return value
+  const copy: unknown = Array.isArray(value)
+    ? value.map((item: unknown) => frozenCopy(item))
+    : Object.fromEntries(Object.entries(value).map(([key, item]) => [key, frozenCopy(item)]))
+  return Object.freeze(copy)
+}
+
 export function createLocalSettings(input: {
   readonly storage: LocalSettingsStore
   readonly settings: readonly SettingDescriptor<unknown>[]
@@ -30,7 +41,7 @@ export function createLocalSettings(input: {
   return {
     get: <T,>(setting: SettingDescriptor<T>): T =>
       // values は登録済みの記述子から作った値だけを持ち、値は同じ記述子の normalize 済みなので T である。
-      values.has(setting) ? (values.get(setting) as T) : setting.default,
+      frozenCopy(values.has(setting) ? values.get(setting) : setting.default) as T,
     set: <T,>(setting: SettingDescriptor<T>, value: T): void => {
       if (!values.has(setting)) return
       values.set(setting, storage.write(setting, value))

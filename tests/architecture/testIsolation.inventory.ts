@@ -128,6 +128,8 @@ const UNIT_TESTS: readonly string[] = [
   'tests/lib/playback/application/coordinatorQueries.oracle.test.ts',
   'tests/architecture/immutability.playbackStates.oracle.test.ts',
   'tests/architecture/cqrs.playbackStates.oracle.test.ts',
+  'tests/lib/preferences/application/localSettings.oracle.test.ts',
+  'tests/lib/preferences/application/subjectSpeedCopy.oracle.test.ts',
 ]
 
 interface ReasonedGroup {
@@ -158,6 +160,7 @@ const ADAPTER_GROUPS: readonly ReasonedGroup[] = [
       'tests/lib/platform/playbackBrowserAdapters.test.ts',
       'tests/lib/pushBrowserPort.real.test.ts',
       'tests/lib/platform/errorReporter.test.ts',
+      'tests/lib/platform/errorReporter.oracle.test.ts',
       'tests/lib/platform/sfx.test.ts',
       'tests/lib/swCacheCleanup.test.ts',
       'tests/lib/webpush.test.ts',
@@ -383,7 +386,10 @@ export const SUBJECT_INVENTORY: Readonly<Record<string, readonly string[]>> = {
     'tests/architecture/cqrs.accountSession.oracle.test.ts',
     'tests/lib/account/application/accountSession.oracle.test.ts',
   ],
-  'lib/preferences/application/subjectSpeedCopy.ts': ['tests/lib/preferences/application/subjectSpeedCopy.test.ts'],
+  'lib/preferences/application/subjectSpeedCopy.ts': [
+    'tests/lib/preferences/application/subjectSpeedCopy.test.ts',
+    'tests/lib/preferences/application/subjectSpeedCopy.oracle.test.ts',
+  ],
   'lib/account/domain/role.ts': [],
   'lib/account/domain/subject.ts': ['tests/lib/account/domain/subject.test.ts'],
   'lib/catalog/domain/episode.ts': [
@@ -517,11 +523,16 @@ export const SUBJECT_INVENTORY: Readonly<Record<string, readonly string[]>> = {
     'tests/lib/preferences/application/queriesOracle.test.ts',
   ],
   'lib/preferences/application/readModels.ts': ['tests/lib/preferences/application/readModels.test.ts'],
-  'lib/preferences/application/localSettings.ts': ['tests/lib/preferences/application/localSettings.test.ts'],
+  'lib/preferences/application/localSettings.ts': [
+    'tests/lib/preferences/application/localSettings.test.ts',
+    'tests/lib/preferences/application/localSettings.oracle.test.ts',
+  ],
   'lib/preferences/domain/settings.ts': [
     'tests/lib/preferences/application/localSettings.test.ts',
     'tests/lib/preferences/application/subjectSpeedCopy.test.ts',
     'tests/lib/preferences/domain/settings.test.ts',
+    'tests/lib/preferences/application/localSettings.oracle.test.ts',
+    'tests/lib/preferences/application/subjectSpeedCopy.oracle.test.ts',
   ],
   'lib/notifications/application/commands.ts': [
     'tests/architecture/cqrs.notifications.test.ts',
