@@ -160,6 +160,7 @@ const ADAPTER_GROUPS: readonly ReasonedGroup[] = [
       'tests/lib/platform/playbackBrowserAdapters.test.ts',
       'tests/lib/pushBrowserPort.real.test.ts',
       'tests/lib/platform/errorReporter.test.ts',
+      'tests/lib/platform/errorReporter.oracle.test.ts',
       'tests/lib/platform/sfx.test.ts',
       'tests/lib/swCacheCleanup.test.ts',
       'tests/lib/webpush.test.ts',
