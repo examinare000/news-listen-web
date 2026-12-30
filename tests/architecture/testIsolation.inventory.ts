@@ -28,6 +28,7 @@ const UNIT_TESTS: readonly string[] = [
   'tests/lib/account/adminAccess.test.ts',
   'tests/lib/account/application/accountSession.test.ts',
   'tests/lib/account/application/accountSession.oracle.test.ts',
+  'tests/lib/account/application/accountSession.transitions.oracle.test.ts',
   'tests/lib/account/application/commands.test.ts',
   'tests/lib/account/application/passkey.test.ts',
   'tests/lib/account/application/queries.test.ts',
@@ -388,6 +389,7 @@ export const SUBJECT_INVENTORY: Readonly<Record<string, readonly string[]>> = {
     'tests/lib/account/application/accountSession.test.ts',
     'tests/architecture/cqrs.accountSession.oracle.test.ts',
     'tests/lib/account/application/accountSession.oracle.test.ts',
+    'tests/lib/account/application/accountSession.transitions.oracle.test.ts',
   ],
   'lib/preferences/application/subjectSpeedCopy.ts': [
     'tests/lib/preferences/application/subjectSpeedCopy.test.ts',
