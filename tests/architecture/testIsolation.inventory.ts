@@ -128,6 +128,7 @@ const UNIT_TESTS: readonly string[] = [
   'tests/lib/playback/application/coordinatorQueries.oracle.test.ts',
   'tests/architecture/immutability.playbackStates.oracle.test.ts',
   'tests/architecture/cqrs.playbackStates.oracle.test.ts',
+  'tests/lib/preferences/application/localSettings.oracle.test.ts',
 ]
 
 interface ReasonedGroup {
@@ -517,11 +518,15 @@ export const SUBJECT_INVENTORY: Readonly<Record<string, readonly string[]>> = {
     'tests/lib/preferences/application/queriesOracle.test.ts',
   ],
   'lib/preferences/application/readModels.ts': ['tests/lib/preferences/application/readModels.test.ts'],
-  'lib/preferences/application/localSettings.ts': ['tests/lib/preferences/application/localSettings.test.ts'],
+  'lib/preferences/application/localSettings.ts': [
+    'tests/lib/preferences/application/localSettings.test.ts',
+    'tests/lib/preferences/application/localSettings.oracle.test.ts',
+  ],
   'lib/preferences/domain/settings.ts': [
     'tests/lib/preferences/application/localSettings.test.ts',
     'tests/lib/preferences/application/subjectSpeedCopy.test.ts',
     'tests/lib/preferences/domain/settings.test.ts',
+    'tests/lib/preferences/application/localSettings.oracle.test.ts',
   ],
   'lib/notifications/application/commands.ts': [
     'tests/architecture/cqrs.notifications.test.ts',
