@@ -982,7 +982,7 @@ const REPLACEMENTS: ReadonlyArray<readonly [string, (w: PlaybackWorld) => void]>
   ['控えが無くなった', (w) => void w.advice.delete('a')],
 ]
 
-describe('cq-079 C5 R-07: 選択は確認を出した時点の位置を使う（控えを読み直さない。再生位置は動かさない）', () => {
+describe('cq-079 C5 R-07: 選択は確認を出した時点の位置を使う（控えを読み直さない。再生位置を動かさない場合）', () => {
   test.each(REPLACEMENTS)('R-07 local: 確認の後に控えが置き換わる（%s）→ seek せず今の位置を送る', async (_name, replace) => {
     const w = createPlaybackWorld({ realOutbox: true })
     await asked(w, 100, CONFIRMED)
@@ -1043,6 +1043,65 @@ describe('cq-079 C5 R-07: 選択は確認を出した時点の位置を使う（
     await drain()
 
     expect(positionOf(w)).toBe(expected)
+  })
+})
+
+// 確認中に再生位置を動かした場合（shared-dec-60）: local は動かした後の位置、remote は確認時に取り込んだ位置。
+// 一時停止のまま位置だけが動けば保留は残る（web-dec-183）。その公開の経路は seek と seekRelative の 2 つ。
+interface MovedWhileAsked {
+  readonly name: string
+  /** 確認を出した時点の位置。 */
+  readonly local: number
+  readonly remote: number
+  readonly move: (w: PlaybackWorld) => void
+  readonly moved: number
+  /** 確認の後に控えを置き換える位置。 */
+  readonly replaced: number
+}
+
+const MOVES: ReadonlyArray<MovedWhileAsked> = [
+  { name: 'seek で先へ', local: 100, remote: 500.5, move: (w) => w.session.seek(260.5), moved: 260.5, replaced: 560 },
+  { name: 'seekRelative で後ろへ', local: 372.5, remote: 41, move: (w) => w.session.seekRelative(-15), moved: 357.5, replaced: 215.5 },
+  { name: 'seek で別の端末の位置の近くへ', local: 100, remote: 500.5, move: (w) => w.session.seek(495.25), moved: 495.25, replaced: 560 },
+]
+
+async function askedThenMoved(w: PlaybackWorld, row: MovedWhileAsked): Promise<void> {
+  await asked(w, row.local, row.remote)
+  // 置き換えは移動より先に行う。移動の通知で控えを取り直す実装を落とすため。
+  advise(w, 'a', row.replaced)
+  row.move(w)
+  await drain()
+  expect(stateOf(w)).toEqual({ status: 'paused', id: 'a' })
+  expect(positionOf(w)).toBe(row.moved)
+}
+
+describe('cq-079 C5 R-07: 確認中に再生位置を動かした後の選択', () => {
+  test.each(rows(MOVES))('R-07 local: %s → 動かした後の位置から再生し、その位置を記録して送る', async (_name, row) => {
+    const w = createPlaybackWorld({ realOutbox: true })
+    await askedThenMoved(w, row)
+    const before = effects(w)
+
+    w.coordinator.chooseResume('local')
+    await drain()
+
+    expect(w.portCalls().seek - before.seek).toBe(0)
+    expect(positionOf(w)).toBe(row.moved)
+    expect(w.audio.currentTime).toBe(row.moved)
+    expect(w.write.mock.calls.at(-1)?.[2].positionSeconds).toBe(row.moved)
+    expect(w.updatePosition.mock.calls.at(-1)?.slice(0, 2)).toEqual(['a', row.moved])
+    expect(stateOf(w)).toEqual({ status: 'playing', id: 'a' })
+  })
+
+  test.each(rows(MOVES))('R-07 remote: %s → 確認の時に取り込んだ位置から再生する', async (_name, row) => {
+    const w = createPlaybackWorld()
+    await askedThenMoved(w, row)
+
+    w.coordinator.chooseResume('remote')
+    await drain()
+
+    expect(positionOf(w)).toBe(row.remote)
+    expect(w.audio.currentTime).toBe(row.remote)
+    expect(stateOf(w)).toEqual({ status: 'playing', id: 'a' })
   })
 })
 
