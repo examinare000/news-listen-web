@@ -129,6 +129,7 @@ const UNIT_TESTS: readonly string[] = [
   'tests/architecture/immutability.playbackStates.oracle.test.ts',
   'tests/architecture/cqrs.playbackStates.oracle.test.ts',
   'tests/lib/preferences/application/localSettings.oracle.test.ts',
+  'tests/lib/preferences/application/subjectSpeedCopy.oracle.test.ts',
 ]
 
 interface ReasonedGroup {
@@ -384,7 +385,10 @@ export const SUBJECT_INVENTORY: Readonly<Record<string, readonly string[]>> = {
     'tests/architecture/cqrs.accountSession.oracle.test.ts',
     'tests/lib/account/application/accountSession.oracle.test.ts',
   ],
-  'lib/preferences/application/subjectSpeedCopy.ts': ['tests/lib/preferences/application/subjectSpeedCopy.test.ts'],
+  'lib/preferences/application/subjectSpeedCopy.ts': [
+    'tests/lib/preferences/application/subjectSpeedCopy.test.ts',
+    'tests/lib/preferences/application/subjectSpeedCopy.oracle.test.ts',
+  ],
   'lib/account/domain/role.ts': [],
   'lib/account/domain/subject.ts': ['tests/lib/account/domain/subject.test.ts'],
   'lib/catalog/domain/episode.ts': [
@@ -527,6 +531,7 @@ export const SUBJECT_INVENTORY: Readonly<Record<string, readonly string[]>> = {
     'tests/lib/preferences/application/subjectSpeedCopy.test.ts',
     'tests/lib/preferences/domain/settings.test.ts',
     'tests/lib/preferences/application/localSettings.oracle.test.ts',
+    'tests/lib/preferences/application/subjectSpeedCopy.oracle.test.ts',
   ],
   'lib/notifications/application/commands.ts': [
     'tests/architecture/cqrs.notifications.test.ts',
