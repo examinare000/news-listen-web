@@ -104,6 +104,7 @@ const UNIT_TESTS: readonly string[] = [
   'tests/lib/preferences/application/commands.test.ts',
   'tests/lib/preferences/application/commandsOracle.test.ts',
   'tests/lib/preferences/application/queries.test.ts',
+  'tests/lib/preferences/application/queriesOracle.test.ts',
   'tests/lib/preferences/application/readModels.test.ts',
   'tests/lib/preferences/application/localSettings.test.ts',
   'tests/lib/preferences/application/subjectSpeedCopy.test.ts',
@@ -512,6 +513,7 @@ export const SUBJECT_INVENTORY: Readonly<Record<string, readonly string[]>> = {
   'lib/preferences/application/queries.ts': [
     'tests/architecture/cqrs.preferences.test.ts',
     'tests/lib/preferences/application/queries.test.ts',
+    'tests/lib/preferences/application/queriesOracle.test.ts',
   ],
   'lib/preferences/application/readModels.ts': ['tests/lib/preferences/application/readModels.test.ts'],
   'lib/preferences/application/localSettings.ts': ['tests/lib/preferences/application/localSettings.test.ts'],
