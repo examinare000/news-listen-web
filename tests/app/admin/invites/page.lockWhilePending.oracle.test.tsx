@@ -14,7 +14,7 @@
 // - 作成の form に後から足した入力欄。readOnly や aria-disabled だけで操作を止める形は、無効と数えずに落とす。
 // - 決着の後の状態（次を送る前提としてボタンが有効に戻るのを待つだけ）。2 回目の不送信は page.oracle.test.tsx が持つ。
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest'
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent, { type UserEvent } from '@testing-library/user-event'
 import React from 'react'
 import AdminInvitesPage from '@/app/(app)/admin/invites/page'
@@ -61,6 +61,14 @@ interface Deferred {
 
 let gw: GatewayDouble
 let pending: Deferred[]
+let running: Promise<void> | undefined
+
+// 時間切れになっても test の本体は止まらず走り続け、screen と pending を通して次の test の画面を操作する。
+// 本体を覚えておき、後始末で終わりまで待ってから次の test へ進む。
+const tracked =
+  <A extends unknown[]>(body: (...args: A) => Promise<void>) =>
+  (...args: A) =>
+    (running = body(...args))
 
 beforeEach(() => {
   vi.useFakeTimers({ shouldAdvanceTime: true })
@@ -77,7 +85,13 @@ beforeEach(() => {
   )
 })
 
-afterEach(() => {
+afterEach(async () => {
+  // 本体の失敗はその test の結果として報告済みなので、ここでは終わりだけを待つ。
+  await running?.catch(() => {})
+  running = undefined
+  cleanup()
+  for (const deferred of pending) deferred.resolve({ ok: false, failure: { kind: 'network' } })
+  pending = []
   vi.useRealTimers()
 })
 
@@ -196,7 +210,7 @@ describe.each(INPUTS)('cq-026 C7 W14-B 招待の作成（%s）', (_inputs, value
   describe.each(ENTRIES)('%sで送る', (_entry, send) => {
     test.each(HISTORIES)(
       'cq-026 C7 W14-B: 1〜4 件目の要求は、未解決の間は時間が経っても欄とボタンが無効（決着は %s の順）',
-      async (_history, settlements) => {
+      tracked(async (_history: string, settlements: ReadonlyArray<Settlement>) => {
         const user = userEvent.setup({ delay: null, advanceTimers: vi.advanceTimersByTime })
         await renderPage(invites)
 
@@ -211,7 +225,7 @@ describe.each(INPUTS)('cq-026 C7 W14-B 招待の作成（%s）', (_inputs, value
 
           await expectLockedWhilePending(`${index + 1} 件目`)
         }
-      },
+      }),
     )
   })
 })
@@ -225,21 +239,21 @@ describe('cq-026 C7 W14-B 招待の作成（値と送信の前後の操作）', 
     await waitFor(() => expect(pending).toHaveLength(1))
   }
 
-  test('cq-026 C7 W14-B: 大きい値を入れた要求でも、未解決の間は欄とボタンが無効', async () => {
+  test('cq-026 C7 W14-B: 大きい値を入れた要求でも、未解決の間は欄とボタンが無効', tracked(async () => {
     const user = setUp()
     await renderPage([])
     await fill(user, ['for carol', '100', '365'])
     await sendByClick(user)
 
     await expectLockedWhilePending('大きい値の要求')
-  })
+  }))
 
   test.each([
     ['最大使用回数', FIELDS[1], '1'],
     ['有効期限（日数）', FIELDS[2], ''],
   ])(
     'cq-026 C7 W14-B: %s の入力の誤りを 1 回出した後の要求でも、未解決の間は欄とボタンが無効',
-    async (_name, target, valid) => {
+    tracked(async (_name: string, target: (typeof FIELDS)[number], valid: string) => {
       const user = setUp()
       await renderPage([])
       // クリックは欄の min=1 の検証で止まるので、誤りは form の submit で起こす。
@@ -250,10 +264,10 @@ describe('cq-026 C7 W14-B 招待の作成（値と送信の前後の操作）', 
       await sendByClick(user)
 
       await expectLockedWhilePending('誤りの後の要求')
-    },
+    }),
   )
 
-  test('cq-026 C7 W14-B: 未解決の間に招待を失効させて一覧を取り直しても、欄とボタンは無効', async () => {
+  test('cq-026 C7 W14-B: 未解決の間に招待を失効させて一覧を取り直しても、欄とボタンは無効', tracked(async () => {
     const user = setUp()
     await renderPage([EXISTING_INVITE])
     await sendByClick(user)
@@ -270,5 +284,5 @@ describe('cq-026 C7 W14-B 招待の作成（値と送信の前後の操作）', 
     }
 
     await expectLockedWhilePending('失効の操作')
-  })
+  }))
 })
