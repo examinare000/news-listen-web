@@ -3,37 +3,27 @@
 import React, { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { useAuth } from '@/contexts/AuthContext'
-import { createApiClient } from '@/lib/api'
-import { ApiError } from '@/lib/api'
-import { registerPasskey } from '@/lib/passkey'
-import { createRealWebAuthnBrowserPort } from '@/lib/webauthnBrowserPort'
-import { formatAuthUserLabel } from '@/lib/format'
+import { useAuth } from '@/contexts/AuthProvider'
+import { useAccountCommands } from '@/contexts/useAccountCommands'
+import { useAccountQueries } from '@/contexts/useAccountQueries'
+import { usePasskeySupport } from '@/contexts/usePasskeySupport'
+import { validatePassword } from '@/lib/account/domain/password'
+import { isAdmin } from '@/lib/account/domain/adminAccess'
+import type { PasskeyRow, SessionRow } from '@/lib/account/application/readModels'
+import { formatAuthUserLabel } from '@/lib/presentation/format'
 import { LogoutButton } from '@/components/ui/LogoutButton'
-import type { PasskeyCredential, Session } from '@/types/index'
-
-// WHY: backend の shared/password_policy.py と同一規則を frontend でも検証し、
-//      送信前エラー表示と 422 レスポンス時の対訳を一元管理する。
-const PASSWORD_MIN_LENGTH = 12
-
-function countPasswordCharacterClasses(password: string) {
-  return [
-    /[a-z]/.test(password),
-    /[A-Z]/.test(password),
-    /\d/.test(password),
-    // WHY: backend の has_symbol は空白を記号に数えない。空白はパスワード政策上記号ではない。
-    /[^A-Za-z0-9\s]/.test(password),
-  ].filter(Boolean).length
-}
 
 function validateNewPassword(password: string) {
-  if (password.length < PASSWORD_MIN_LENGTH) {
-    return '新しいパスワードは12文字以上にしてください'
+  const check = validatePassword(password)
+  if (check.ok) return null
+  switch (check.reason) {
+    case 'too_short':
+      return '新しいパスワードは12文字以上にしてください'
+    case 'too_long':
+      return '新しいパスワードは20文字以下にしてください'
+    case 'too_few_classes':
+      return '小文字・大文字・数字・記号のうち3種類以上を含めてください'
   }
-  if (countPasswordCharacterClasses(password) < 3) {
-    return '小文字・大文字・数字・記号のうち3種類以上を含めてください'
-  }
-  return null
 }
 
 function translatePasswordPolicyDetail(detail: string) {
@@ -55,11 +45,13 @@ function translatePasswordPolicyDetail(detail: string) {
 // ログアウト、および管理者にはユーザー管理画面への導線を提供する。
 // Passkey（WebAuthn）の登録・一覧・削除も担う。
 export function AccountSection() {
-  const { user, refreshMe, logout } = useAuth()
-  const client = createApiClient()
+  const { view, refreshMe, logout } = useAuth()
+  const commands = useAccountCommands()
+  const queries = useAccountQueries()
+  const supportsPasskey = usePasskeySupport()
   const router = useRouter()
 
-  const [displayName, setDisplayName] = useState(user?.display_name ?? '')
+  const [displayName, setDisplayName] = useState(view.subject?.displayName ?? '')
   const [profileMsg, setProfileMsg] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null)
 
   const [currentPassword, setCurrentPassword] = useState('')
@@ -67,17 +59,16 @@ export function AccountSection() {
   const [pwMsg, setPwMsg] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null)
 
   // Passkey state
-  const [passkeyCredentials, setPasskeyCredentials] = useState<PasskeyCredential[]>([])
+  const [passkeyCredentials, setPasskeyCredentials] = useState<ReadonlyArray<PasskeyRow>>([])
   const [passkeyMsg, setPasskeyMsg] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null)
   // issue #164: 初回一覧取得の失敗をサイレントにせず、専用のエラー状態で再試行導線を出す。
   const [credentialsLoadError, setCredentialsLoadError] = useState(false)
   const [registeringPasskey, setRegisteringPasskey] = useState(false)
   const [deletingCredentialId, setDeletingCredentialId] = useState<string | null>(null)
   const [confirmingDeleteId, setConfirmingDeleteId] = useState<string | null>(null)
-  const [supportsPasskey, setSupportsPasskey] = useState(true)
 
   // ログイン中のデバイス（セッション）state — issue #84。
-  const [sessions, setSessions] = useState<Session[]>([])
+  const [sessions, setSessions] = useState<ReadonlyArray<SessionRow>>([])
   const [sessionsMsg, setSessionsMsg] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null)
   // issue #164: 初回一覧取得の失敗をサイレントにせず、専用のエラー状態で再試行できるようにする。
   const [sessionsLoadError, setSessionsLoadError] = useState(false)
@@ -94,25 +85,33 @@ export function AccountSection() {
 
   const loadCredentials = useCallback(async () => {
     try {
-      const res = await client.getPasskeyCredentials()
-      setPasskeyCredentials(res.credentials)
+      const res = await queries.listPasskeys()
+      if (!res.ok) {
+        setCredentialsLoadError(true)
+        return
+      }
+      setPasskeyCredentials(res.value)
       setCredentialsLoadError(false)
     } catch {
       // issue #164: サイレント失敗を廃止し、専用エラー状態から再試行できるようにする
       setCredentialsLoadError(true)
     }
-  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [queries])
 
   const loadSessions = useCallback(async () => {
     try {
-      const res = await client.getSessions()
-      setSessions(res.sessions)
+      const res = await queries.listSessions()
+      if (!res.ok) {
+        setSessionsLoadError(true)
+        return
+      }
+      setSessions(res.value)
       setSessionsLoadError(false)
     } catch {
       // issue #164: サイレント失敗を廃止し、専用エラー状態から再試行できるようにする
       setSessionsLoadError(true)
     }
-  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [queries])
 
   useEffect(() => {
     loadCredentials()
@@ -122,16 +121,14 @@ export function AccountSection() {
     loadSessions()
   }, [loadSessions])
 
-  // WHY: WebAuthn 非対応環境では Passkey 登録ボタンを disabled にする。port 経由で判定を集約。
-  useEffect(() => {
-    const port = createRealWebAuthnBrowserPort()
-    setSupportsPasskey(port.supportsWebAuthn())
-  }, [])
-
   async function handleProfileSave() {
     setProfileMsg(null)
     try {
-      await client.updateProfile(displayName)
+      const res = await commands.updateProfile(displayName)
+      if (!res.ok) {
+        setProfileMsg({ kind: 'error', text: '表示名の更新に失敗しました' })
+        return
+      }
       await refreshMe()
       setProfileMsg({ kind: 'ok', text: '表示名を更新しました' })
     } catch {
@@ -151,18 +148,23 @@ export function AccountSection() {
       return
     }
     try {
-      await client.changePassword(currentPassword, newPassword)
+      const res = await commands.changePassword(currentPassword, newPassword)
+      if (!res.ok) {
+        let text = 'パスワード変更に失敗しました'
+        if (res.failure.kind === 'validation') {
+          text =
+            res.failure.reason === 'rule'
+              ? '現在のパスワードが正しくありません'
+              : translatePasswordPolicyDetail(res.failure.detail)
+        }
+        setPwMsg({ kind: 'error', text })
+        return
+      }
       setCurrentPassword('')
       setNewPassword('')
       setPwMsg({ kind: 'ok', text: 'パスワードを変更しました' })
-    } catch (err) {
-      let text = 'パスワード変更に失敗しました'
-      if (err instanceof ApiError && err.status === 400) {
-        text = '現在のパスワードが正しくありません'
-      } else if (err instanceof ApiError && err.status === 422) {
-        text = translatePasswordPolicyDetail(err.detail)
-      }
-      setPwMsg({ kind: 'error', text })
+    } catch {
+      setPwMsg({ kind: 'error', text: 'パスワード変更に失敗しました' })
     }
   }
 
@@ -170,7 +172,11 @@ export function AccountSection() {
     setRegisteringPasskey(true)
     setPasskeyMsg(null)
     try {
-      await registerPasskey(client, createRealWebAuthnBrowserPort())
+      const res = await commands.registerPasskey()
+      if (!res.ok) {
+        setPasskeyMsg({ kind: 'error', text: 'Passkey の登録に失敗しました' })
+        return
+      }
       setPasskeyMsg({ kind: 'ok', text: 'Passkey を登録しました' })
       await loadCredentials()
     } catch (err) {
@@ -203,7 +209,11 @@ export function AccountSection() {
     setDeletingCredentialId(credentialId)
     setPasskeyMsg(null)
     try {
-      await client.deletePasskeyCredential(credentialId)
+      const res = await commands.deletePasskey(credentialId)
+      if (!res.ok) {
+        setPasskeyMsg({ kind: 'error', text: 'Passkey の削除に失敗しました' })
+        return
+      }
       await loadCredentials()
       setPasskeyMsg({ kind: 'ok', text: 'Passkey を削除しました' })
     } catch {
@@ -227,7 +237,11 @@ export function AccountSection() {
     setRevokingSessionId(sessionId)
     setSessionsMsg(null)
     try {
-      await client.revokeSession(sessionId)
+      const res = await commands.revokeSession(sessionId)
+      if (!res.ok) {
+        setSessionsMsg({ kind: 'error', text: 'ログアウトに失敗しました' })
+        return
+      }
       await loadSessions()
       setSessionsMsg({ kind: 'ok', text: 'デバイスからログアウトしました' })
     } catch {
@@ -242,9 +256,13 @@ export function AccountSection() {
     setRevokingOthers(true)
     setSessionsMsg(null)
     try {
-      const res = await client.revokeOtherSessions()
+      const res = await commands.revokeOtherSessions()
+      if (!res.ok) {
+        setSessionsMsg({ kind: 'error', text: '一括ログアウトに失敗しました' })
+        return
+      }
       await loadSessions()
-      setSessionsMsg({ kind: 'ok', text: `他の ${res.revoked_count} 台のデバイスからログアウトしました` })
+      setSessionsMsg({ kind: 'ok', text: `他の ${res.value.revoked} 台のデバイスからログアウトしました` })
     } catch {
       setSessionsMsg({ kind: 'error', text: '一括ログアウトに失敗しました' })
     } finally {
@@ -268,19 +286,24 @@ export function AccountSection() {
     setDeletingAccount(true)
     setDeleteAccountError(null)
     try {
-      await client.deleteAccount(deleteAccountPassword)
+      const res = await commands.deleteAccount(deleteAccountPassword)
+      if (!res.ok) {
+        const text =
+          res.failure.kind === 'forbidden'
+            ? 'パスワードが正しくありません'
+            : res.failure.kind === 'conflict'
+              ? '最後の管理者は削除できません'
+              : 'アカウントの削除に失敗しました'
+        setDeleteAccountError(text)
+        setDeletingAccount(false)
+        return
+      }
       // WHY: サーバー側でセッションは既に失効済みだが、ローカルの認証状態も
       //      LogoutButton と同じ後処理（logout → ログイン画面へ replace）で揃える。
       await logout()
       router.replace('/')
-    } catch (err) {
-      const text =
-        err instanceof ApiError && err.status === 403
-          ? 'パスワードが正しくありません'
-          : err instanceof ApiError && err.status === 409
-            ? '最後の管理者は削除できません'
-            : 'アカウントの削除に失敗しました'
-      setDeleteAccountError(text)
+    } catch {
+      setDeleteAccountError('アカウントの削除に失敗しました')
       setDeletingAccount(false)
     }
   }
@@ -298,7 +321,7 @@ export function AccountSection() {
         <div>
           <div className="settings-row-label">ログイン中</div>
           <div className="settings-row-desc">
-            {formatAuthUserLabel(user)}
+            {formatAuthUserLabel(view.subject)}
           </div>
         </div>
         <LogoutButton />
@@ -360,7 +383,7 @@ export function AccountSection() {
           onChange={(e) => setNewPassword(e.target.value)}
           aria-label="新しいパスワード"
         />
-        <div className="settings-row-desc">12文字以上・小文字/大文字/数字/記号のうち3種類以上</div>
+        <div className="settings-row-desc">12〜20文字・小文字/大文字/数字/記号のうち3種類以上</div>
         <button className="btn btn-primary" style={{ alignSelf: 'flex-end' }} onClick={handlePasswordChange} aria-label="パスワードを変更">
           パスワードを変更
         </button>
@@ -408,8 +431,8 @@ export function AccountSection() {
         </div>
       ) : (
         passkeyCredentials.map((cred) => (
-          <div key={cred.credential_id}>
-            {confirmingDeleteId === cred.credential_id ? (
+          <div key={cred.credentialId}>
+            {confirmingDeleteId === cred.credentialId ? (
               // 削除確認状態
               <div className="settings-row">
                 <div>
@@ -417,7 +440,7 @@ export function AccountSection() {
                     削除しますか？
                   </div>
                   <div className="settings-row-desc">
-                    {cred.name ?? cred.credential_id.slice(0, 16)} を削除すると、この Passkey でログインできなくなります。
+                    {cred.name ?? cred.credentialId.slice(0, 16)} を削除すると、この Passkey でログインできなくなります。
                   </div>
                 </div>
               </div>
@@ -426,20 +449,20 @@ export function AccountSection() {
               <div className="settings-row">
                 <div>
                   <div className="settings-row-label">
-                    {cred.name ?? cred.credential_id.slice(0, 16)}
+                    {cred.name ?? cred.credentialId.slice(0, 16)}
                   </div>
                   <div className="settings-row-desc">
-                    登録日: {new Date(cred.created_at).toLocaleDateString('ja-JP')}
-                    {cred.last_used_at && (
-                      <>　最終使用: {new Date(cred.last_used_at).toLocaleDateString('ja-JP')}</>
+                    登録日: {new Date(cred.createdAt).toLocaleDateString('ja-JP')}
+                    {cred.lastUsedAt && (
+                      <>　最終使用: {new Date(cred.lastUsedAt).toLocaleDateString('ja-JP')}</>
                     )}
                   </div>
                 </div>
                 <button
                   className="btn btn-ghost"
-                  onClick={() => handlePasskeyDeleteClick(cred.credential_id)}
+                  onClick={() => handlePasskeyDeleteClick(cred.credentialId)}
                   disabled={deletingCredentialId !== null}
-                  aria-label={`Passkey を削除: ${cred.name ?? cred.credential_id.slice(0, 16)}`}
+                  aria-label={`Passkey を削除: ${cred.name ?? cred.credentialId.slice(0, 16)}`}
                 >
                   削除
                 </button>
@@ -447,23 +470,23 @@ export function AccountSection() {
             )}
 
             {/* 削除確認時のアクションボタン */}
-            {confirmingDeleteId === cred.credential_id && (
+            {confirmingDeleteId === cred.credentialId && (
               <div style={{ padding: '0 20px 12px', display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
                 <button
                   className="btn btn-ghost"
                   onClick={handlePasskeyDeleteCancel}
-                  disabled={deletingCredentialId === cred.credential_id}
+                  disabled={deletingCredentialId === cred.credentialId}
                   aria-label="キャンセル"
                 >
                   キャンセル
                 </button>
                 <button
                   className="btn btn-primary"
-                  onClick={() => handlePasskeyDeleteConfirm(cred.credential_id)}
-                  disabled={deletingCredentialId === cred.credential_id}
-                  aria-label={`${cred.name ?? cred.credential_id.slice(0, 16)} を削除`}
+                  onClick={() => handlePasskeyDeleteConfirm(cred.credentialId)}
+                  disabled={deletingCredentialId === cred.credentialId}
+                  aria-label={`${cred.name ?? cred.credentialId.slice(0, 16)} を削除`}
                 >
-                  {deletingCredentialId === cred.credential_id ? '削除中…' : '削除する'}
+                  {deletingCredentialId === cred.credentialId ? '削除中…' : '削除する'}
                 </button>
               </div>
             )}
@@ -491,7 +514,7 @@ export function AccountSection() {
         <button
           className="btn btn-ghost"
           onClick={() => setConfirmingRevokeOthers(true)}
-          disabled={revokingOthers || sessions.filter((s) => !s.current).length === 0}
+          disabled={revokingOthers || sessions.filter((s) => !s.isCurrent).length === 0}
           aria-label="他のデバイスからログアウト"
         >
           {revokingOthers ? '処理中…' : '他のデバイスからログアウト'}
@@ -551,7 +574,7 @@ export function AccountSection() {
                     ログアウトしますか？
                   </div>
                   <div className="settings-row-desc">
-                    {s.device_label ?? '不明なデバイス'} をログアウトすると、その端末では再ログインが必要になります。
+                    {s.deviceLabel ?? '不明なデバイス'} をログアウトすると、その端末では再ログインが必要になります。
                   </div>
                 </div>
               </div>
@@ -559,27 +582,27 @@ export function AccountSection() {
               <div className="settings-row">
                 <div>
                   <div className="settings-row-label">
-                    {s.device_label ?? '不明なデバイス'}
-                    {s.current && (
+                    {s.deviceLabel ?? '不明なデバイス'}
+                    {s.isCurrent && (
                       <span className="badge" style={{ marginLeft: 8 }}>
                         現在のデバイス
                       </span>
                     )}
                   </div>
                   <div className="settings-row-desc">
-                    ログイン: {new Date(s.created_at).toLocaleDateString('ja-JP')}
-                    {s.last_used_at && (
-                      <>　最終利用: {new Date(s.last_used_at).toLocaleDateString('ja-JP')}</>
+                    ログイン: {new Date(s.createdAt).toLocaleDateString('ja-JP')}
+                    {s.lastUsedAt && (
+                      <>　最終利用: {new Date(s.lastUsedAt).toLocaleDateString('ja-JP')}</>
                     )}
                   </div>
                 </div>
                 {/* 現在のデバイスはこのUIから失効しない（＝ログアウト操作）。他デバイスのみ個別失効可能。 */}
-                {!s.current && (
+                {!s.isCurrent && (
                   <button
                     className="btn btn-ghost"
                     onClick={() => handleRevokeClick(s.id)}
                     disabled={revokingSessionId !== null}
-                    aria-label={`デバイスをログアウト: ${s.device_label ?? '不明なデバイス'}`}
+                    aria-label={`デバイスをログアウト: ${s.deviceLabel ?? '不明なデバイス'}`}
                   >
                     ログアウト
                   </button>
@@ -601,7 +624,7 @@ export function AccountSection() {
                   className="btn btn-primary"
                   onClick={() => handleRevokeConfirm(s.id)}
                   disabled={revokingSessionId === s.id}
-                  aria-label={`${s.device_label ?? '不明なデバイス'} をログアウト`}
+                  aria-label={`${s.deviceLabel ?? '不明なデバイス'} をログアウト`}
                 >
                   {revokingSessionId === s.id ? '処理中…' : 'ログアウトする'}
                 </button>
@@ -621,7 +644,7 @@ export function AccountSection() {
       )}
 
       {/* 管理者導線 */}
-      {user?.role === 'admin' && (
+      {isAdmin(view.subject) && (
         <>
           <div className="settings-row">
             <div>
@@ -703,7 +726,7 @@ export function AccountSection() {
             <button
               className="btn btn-primary"
               onClick={handleDeleteAccountConfirm}
-              disabled={deletingAccount || deleteAccountPassword.length === 0}
+              disabled={deletingAccount || deleteAccountPassword === ''}
               aria-label="退会を実行する"
             >
               {deletingAccount ? '削除中…' : '退会を実行する'}

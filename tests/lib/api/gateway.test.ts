@@ -9,7 +9,9 @@
 // コメントを含めて書かない（CI-W8 第 8 版・T-W8 (5)）。
 import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest'
 import { createGateway } from '@/lib/api/gateway'
-import type { ApiFailure, ApiGateway, GatewayRequest, Result } from '@/lib/api/gateway'
+import type { ApiGateway, GatewayRequest } from '@/lib/api/gateway'
+import type { Result } from '@/lib/shared/result'
+import type { ApiFailure } from '@/lib/shared/apiFailure'
 
 const RAW_KEY = Symbol.for('news-listen.web.gateway.raw')
 
@@ -68,6 +70,7 @@ describe('ApiGateway.request — verifies: web-contract-15', () => {
       }
       if (kind === 'validation') {
         expect((r.failure as { detail: string }).detail).toBe('x')
+        expect((r.failure as { reason?: string }).reason).toBe(status === 400 ? 'rule' : 'schema')
       }
     }
   })
@@ -104,7 +107,10 @@ describe('ApiGateway.request — verifies: web-contract-15', () => {
   test('web-test-16-2 (null 本文): 非 2xx で json() が null でも reject せず Result になる（verifies: web-contract-15-1, web-contract-15-2）', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(errorResponse(422, null)))
     const r = await makeGateway().request('/api/backend/x', { method: 'POST', body: {} })
-    expect(r).toEqual({ ok: false, failure: { kind: 'validation', detail: 'Unknown error' } })
+    expect(r).toEqual({
+      ok: false,
+      failure: { kind: 'validation', detail: 'Unknown error', reason: 'schema' },
+    })
 
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(errorResponse(500, null)))
     const r500 = await makeGateway().request('/api/backend/x')
@@ -123,6 +129,7 @@ describe('ApiGateway.request — verifies: web-contract-15', () => {
       if (withRetry.failure.kind === 'rate_limited') {
         expect(withRetry.failure.retryAfterSeconds).toBe(30)
         expect(withRetry.failure.scope).toBe('unknown')
+        expect(withRetry.failure.detail).toBe('too many')
       }
     }
 
@@ -441,5 +448,41 @@ describe('ApiGateway 失敗オブジェクトの raw プロパティ — verifie
     expect(r.ok).toBe(true)
     if (!r.ok) return
     expect(Object.getOwnPropertyDescriptor(r, RAW_KEY)).toBeUndefined()
+  })
+})
+
+// ==========================================================
+// keepalive の加算（既存の field・失敗の形・deadline は不変）
+// ==========================================================
+describe('ApiGateway.request — keepalive', () => {
+  function fetchInit(fetchMock: ReturnType<typeof vi.fn>): RequestInit {
+    return (fetchMock.mock.calls[0] as [string, RequestInit])[1]
+  }
+
+  test('web-slice-platform-01: keepalive: true のときだけ fetch の init に keepalive: true が渡り、未指定・false では key が現れない', async () => {
+    const withTrue = vi.fn().mockResolvedValue(okResponse({ ok: 1 }))
+    vi.stubGlobal('fetch', withTrue)
+    await makeGateway().request('/api/backend/x', { method: 'POST', body: { a: 1 }, keepalive: true })
+    expect(fetchInit(withTrue).keepalive).toBe(true)
+
+    const unspecified = vi.fn().mockResolvedValue(okResponse({ ok: 1 }))
+    vi.stubGlobal('fetch', unspecified)
+    await makeGateway().request('/api/backend/x', { method: 'POST', body: { a: 1 } })
+    expect('keepalive' in fetchInit(unspecified)).toBe(false)
+
+    const withFalse = vi.fn().mockResolvedValue(okResponse({ ok: 1 }))
+    vi.stubGlobal('fetch', withFalse)
+    await makeGateway().request('/api/backend/x', { method: 'POST', body: { a: 1 }, keepalive: false })
+    expect('keepalive' in fetchInit(withFalse)).toBe(false)
+  })
+
+  test('web-slice-platform-01: noContent: true の request でも keepalive: true が fetch の init に渡る', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(okResponse(undefined, 202))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const r = await makeGateway().request('/api/backend/x', { method: 'POST', noContent: true, keepalive: true })
+
+    expect(r.ok).toBe(true)
+    expect(fetchInit(fetchMock).keepalive).toBe(true)
   })
 })

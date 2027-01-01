@@ -1,11 +1,12 @@
 import React from 'react'
 import type { Metadata } from 'next'
 import localFont from 'next/font/local'
-import { AppProvider } from '@/contexts/AppContext'
-import { AuthProvider } from '@/contexts/AuthContext'
-import { ApiClientProvider } from '@/contexts/ApiClientProvider'
-import { AudioPlayerProvider } from '@/contexts/AudioPlayerContext'
+import { PreferencesProvider } from '@/contexts/PreferencesProvider'
+import { AuthProvider } from '@/contexts/AuthProvider'
+import { PlaybackProvider } from '@/contexts/PlaybackProvider'
+import { ErrorReportingProvider } from '@/contexts/ErrorReportingProvider'
 import { ToastProvider } from '@/components/ui/Toast'
+import { PlaybackErrorToaster } from '@/components/PlaybackToasts'
 import { PushRegistrar } from '@/components/PushRegistrar'
 import { ClientErrorReporter } from '@/components/ClientErrorReporter'
 import './globals.css'
@@ -41,7 +42,7 @@ const dmMono = localFont({
 
 // FOUC（テーマのちらつき）防止のため、初回描画前に同期実行されるインラインスクリプトで
 // html[data-theme] を確定する。外部スクリプトや useEffect では初回描画後の適用になり一瞬ちらつく。
-// 内容は docs/design/app-ui.html L10〜16 と同等。キー 'theme' は lib/config.ts の KEY_THEME と一致させること
+// 内容は docs/design/app-ui.html L10〜16 と同等。キー 'theme' は lib/preferences/infrastructure/localSettingsStore.ts の KEY_THEME と一致させること
 const themeInitScript = `
 (function(){
   var saved = localStorage.getItem('theme');
@@ -81,21 +82,22 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
       </head>
       <body className={`${playfairDisplay.variable} ${dmSans.variable} ${dmMono.variable}`}>
-        <AppProvider>
+        <PreferencesProvider>
           <AuthProvider>
             <ToastProvider>
-              <ApiClientProvider>
-                <AudioPlayerProvider>
+              <PlaybackProvider>
+                <ErrorReportingProvider>
                   {/* 可視シェル（サイドバー＋プレイヤーバー）は app/(app)/layout.tsx へ移譲。
                       shell-less なランディングページ（/ 配下）を後で追加できるようにするため */}
                   {children}
+                  <PlaybackErrorToaster />
                   <PushRegistrar />
                   <ClientErrorReporter />
-                </AudioPlayerProvider>
-              </ApiClientProvider>
+                </ErrorReportingProvider>
+              </PlaybackProvider>
             </ToastProvider>
           </AuthProvider>
-        </AppProvider>
+        </PreferencesProvider>
       </body>
     </html>
   )

@@ -1,5 +1,5 @@
 // Catalog domain の Episode: 判別（web-rule-catalog-01）・題の規則（web-rule-catalog-02）・出典の可否（web-rule-catalog-10）・失敗の値域（web-rule-catalog-11）。
-// DTO（`@/types`）も Playback も import しない（web-dep-01・web-dep-12）。DTO からの読み取りは infrastructure の episodeMapper が行う。
+// DTO（`@/lib/api/dto`）も Playback も import しない（web-dep-01・web-dep-12）。DTO からの読み取りは infrastructure の episodeMapper が行う。
 import type { DifficultyLevel } from '@/lib/shared/difficulty'
 
 /** オフライン再生用に発行された音源の解放口。中身（blob URL 等）は露出しない。 */
@@ -43,11 +43,15 @@ export interface PlayableEpisode {
   readonly kind: 'playable'
   readonly id: string
   readonly title: string
+  /** 題の原文。表示の切り詰め長は利用側が displayTitle で決める。 */
+  readonly label: EpisodeLabel
   readonly audioUrl: string
   readonly durationSeconds: number
   readonly difficulty: DifficultyLevel
   readonly createdAt: string
   readonly serverPositionSeconds: number
+  /** サーバーが位置を受けた記録時刻（epoch ms）。読めない・無いときはキーごと無い。 */
+  readonly serverPositionRecordedAt?: number
   readonly transcript?: ReadonlyArray<TranscriptLine>
   readonly vocabulary?: ReadonlyArray<GlossaryEntry>
   readonly quiz?: ReadonlyArray<QuizQuestion>
@@ -102,6 +106,7 @@ export interface EpisodeReadout {
   readonly createdAt: string
   readonly durationSeconds: number
   readonly serverPositionSeconds: number
+  readonly serverPositionRecordedAt?: number
   readonly transcript: ReadonlyArray<TranscriptLine>
   readonly vocabulary: ReadonlyArray<GlossaryEntry>
   readonly quiz: ReadonlyArray<QuizQuestion>
@@ -209,11 +214,13 @@ export function classifyEpisode(input: EpisodeReadout): Episode {
       return playableEpisode({
         id: input.id,
         title,
+        label: { title: input.title, intro: input.intro },
         audioUrl: input.audioUrl,
         durationSeconds: input.durationSeconds,
         difficulty: input.difficulty,
         createdAt: input.createdAt,
         serverPositionSeconds: input.serverPositionSeconds,
+        ...(input.serverPositionRecordedAt === undefined ? {} : { serverPositionRecordedAt: input.serverPositionRecordedAt }),
         transcript: input.transcript,
         vocabulary: input.vocabulary,
         quiz: input.quiz,

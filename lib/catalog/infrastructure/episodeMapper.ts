@@ -6,10 +6,14 @@ import {
   type FailureReason,
   type SourceOrigin,
 } from '@/lib/catalog/domain/episode'
-import type { Podcast } from '@/types'
+import { parseRecordedAt } from '@/lib/shared/recordedAt'
+import type { Podcast } from '@/lib/api/dto'
+
+/** DTO の値域（`PodcastStatus`）から外れた古いキャッシュの応答の `partial_failed`（ADR-108）も読めるようにする、この module だけの型。 */
+type ReadableStatus = Podcast['status'] | 'partial_failed'
 
 /** shared-session-09・web-deriv-31: `partial_failed` は再生不可で、domain の値域の外なので `failed` に写す。 */
-function readStatus(status: Podcast['status']): EpisodeReadout['status'] {
+export function readStatus(status: ReadableStatus): EpisodeReadout['status'] {
   return status === 'partial_failed' ? 'failed' : status
 }
 
@@ -20,12 +24,17 @@ function readFailure(errorMessage: Podcast['error_message']): FailureReason | nu
 }
 
 /** 表示可否の判定は domain の `sourceCredit` が持つ。ここは語を写すだけ（ADR-095: 不明は unknown）。 */
-function readSourceOrigin(sourceKind: Podcast['source_kind']): SourceOrigin {
+export function readSourceOrigin(sourceKind: Podcast['source_kind']): SourceOrigin {
   if (sourceKind === 'featured') return 'operator'
   return sourceKind === 'user' ? 'user' : 'unknown'
 }
 
+function readRecordedAt(value: Podcast['playback_position_recorded_at']): number | null {
+  return typeof value === 'string' ? parseRecordedAt(value) : null
+}
+
 export function decodeEpisode(dto: Podcast): Episode {
+  const recordedAt = readRecordedAt(dto.playback_position_recorded_at)
   return classifyEpisode({
     id: dto.id,
     title: dto.title ?? null,
@@ -37,6 +46,7 @@ export function decodeEpisode(dto: Podcast): Episode {
     createdAt: dto.created_at,
     durationSeconds: dto.duration_seconds,
     serverPositionSeconds: dto.playback_position_seconds,
+    ...(recordedAt === null ? {} : { serverPositionRecordedAt: recordedAt }),
     transcript: (dto.segments ?? []).map((s) => ({ speaker: s.speaker, text: s.text })),
     vocabulary: (dto.vocabulary ?? []).map((v) => ({ term: v.term, meaningJa: v.meaning_ja, example: v.example })),
     quiz: (dto.quiz ?? []).map((q) => ({ question: q.question, options: q.options })),
