@@ -1,16 +1,14 @@
 'use client'
 
 import React, { useState, useEffect, useCallback, useRef } from 'react'
-import { useApp } from '@/contexts/AppContext'
 import { useToast } from '@/components/ui/Toast'
 import { PodcastCard } from '@/components/PodcastCard'
-import { getSavedPosition } from '@/hooks/useAudioPlayer'
 import { usePodcastListPolling } from '@/hooks/usePodcastListPolling'
-import { useStartPodcast } from '@/hooks/useStartPodcast'
-import { useAudioPlayerContext } from '@/contexts/AudioPlayerContext'
-import { createApiClient, ApiError } from '@/lib/api'
-import { isCached, downloadAudio } from '@/lib/audioCache'
-import type { Podcast } from '@/types/index'
+import { usePlayback } from '@/contexts/PlaybackProvider'
+import { usePlaybackActions } from '@/components/PlaybackToasts'
+import { useCatalogQueries } from '@/contexts/useCatalogQueries'
+import type { EpisodeCardView } from '@/lib/catalog/application/readModels'
+import type { QueueEntryInput } from '@/lib/playback/application/ports'
 
 function RefreshIcon() {
   return (
@@ -43,69 +41,71 @@ function SkeletonCard() {
   )
 }
 
-export default function PodcastPage() {
-  const { state } = useApp()
-  const { showToast } = useToast()
-  const startPodcast = useStartPodcast()
-  // 連続再生のキュー操作（issue #81）。
-  const { playNextInQueue, addToQueue } = useAudioPlayerContext()
+// 一覧のカードの view から、キューに積む入力への写し。
+const toQueueEntry = (view: EpisodeCardView): QueueEntryInput => ({
+  id: view.id,
+  title: view.label.title,
+  intro: view.label.intro,
+})
 
-  const [podcasts, setPodcasts] = useState<Podcast[]>([])
+export default function PodcastPage() {
+  const { showToast } = useToast()
+  const queries = useCatalogQueries()
+  const playback = usePlayback()
+  const { offline } = playback
+  const actions = usePlaybackActions()
+  const playingId = playback.nowPlaying()?.episodeId
+
+  const [podcasts, setPodcasts] = useState<ReadonlyArray<EpisodeCardView>>([])
   const [loading, setLoading] = useState(true)
   const [pollingEnabled, setPollingEnabled] = useState(true)
 
-  const previousPodcastStatusRef = useRef<Map<string, string>>(new Map())
+  const previousPodcastsRef = useRef<ReadonlyArray<EpisodeCardView>>([])
   const [justCompletedIds, setJustCompletedIds] = useState<Set<string>>(new Set())
 
   const fetchPodcasts = useCallback(async () => {
     try {
-      const data = await createApiClient().getPodcasts()
-      setPodcasts(data.podcasts)
-      return data
-    } catch (err) {
-      if (err instanceof ApiError) {
-        showToast(`エラーが発生しました (${err.status})`, 'error')
+      const result = await queries.listEpisodes()
+      if (!result.ok) {
+        const failure = result.failure
+        if (failure.kind === 'server' || failure.kind === 'unknown') {
+          showToast(`エラーが発生しました (${failure.status})`, 'error')
+        } else {
+          showToast('エラーが発生しました', 'error')
+        }
+        return { podcasts: [] }
       }
+      setPodcasts(result.value)
+      return { podcasts: result.value }
+    } catch {
       return { podcasts: [] }
     } finally {
       setLoading(false)
     }
-  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [queries]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     fetchPodcasts()
   }, [fetchPodcasts])
 
   // #12 生成完了の視覚演出（修正 4）: status が generating → completed に変わったカードを検知
-  // WHY: 初回ロードでは何もしない（previousPodcastStatusRef が空）。ポーリング/再取得での更新のみ
+  // WHY: 初回ロードでは何もしない（previousPodcastsRef が空）。ポーリング/再取得での更新のみ
   useEffect(() => {
     if (podcasts.length === 0) return
-    const isFirstLoad = previousPodcastStatusRef.current.size === 0
-    const newStatusMap = new Map(podcasts.map((p) => [p.id, p.status]))
-    
-    if (!isFirstLoad) {
-      // 生成中→completed へ遷移した id を検知
-      const justCompleted = new Set<string>()
-      podcasts.forEach((p) => {
-        const prevStatus = previousPodcastStatusRef.current.get(p.id)
-        if (prevStatus !== 'completed' && p.status === 'completed') {
-          justCompleted.add(p.id)
-        }
-      })
-      
-      if (justCompleted.size > 0) {
-        setJustCompletedIds(justCompleted)
-        // 1.5 秒後にクリア（animation 0.8s の後始末）
-        const timeoutId = setTimeout(() => {
-          setJustCompletedIds(new Set())
-        }, 1500)
-        return () => clearTimeout(timeoutId)
-      }
+    const { completedIds } = queries.watchGeneration(previousPodcastsRef.current, podcasts)
+
+    if (completedIds.length > 0) {
+      setJustCompletedIds(new Set(completedIds))
+      // 1.5 秒後にクリア（animation 0.8s の後始末）
+      const timeoutId = setTimeout(() => {
+        setJustCompletedIds(new Set())
+      }, 1500)
+      return () => clearTimeout(timeoutId)
     }
-    
-    // 次回のために今回の status map を保存
-    previousPodcastStatusRef.current = newStatusMap
-  }, [podcasts])
+
+    // 次回のために今回の一覧を保存
+    previousPodcastsRef.current = podcasts
+  }, [podcasts, queries])
 
   // オフライン保存（issue #167）。一覧取得のたびに各エピソードのキャッシュ有無を確認する。
   const [cachedIds, setCachedIds] = useState<Set<string>>(() => new Set())
@@ -125,7 +125,7 @@ export default function PodcastPage() {
   useEffect(() => {
     if (podcasts.length === 0) return
     let cancelled = false
-    Promise.all(podcasts.map((p) => isCached(p.id).then((c) => (c ? p.id : null))))
+    Promise.all(podcasts.map((p) => offline.has(p.id).then((c) => (c ? p.id : null))))
       .then((ids) => {
         if (cancelled) return
         setCachedIds(new Set(ids.filter((id): id is string => id !== null)))
@@ -138,10 +138,14 @@ export default function PodcastPage() {
     }
   }, [podcastIds]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  async function handleDownload(podcast: Podcast) {
+  async function handleDownload(view: EpisodeCardView) {
     try {
-      await downloadAudio(podcast.id, (id) => createApiClient().getPodcast(id))
-      setCachedIds((prev) => new Set(prev).add(podcast.id))
+      const saved = await offline.save(view.id)
+      if (!saved.ok) {
+        showToast('オフライン保存に失敗しました', 'error')
+        return
+      }
+      setCachedIds((prev) => new Set(prev).add(view.id))
     } catch {
       showToast('オフライン保存に失敗しました', 'error')
     }
@@ -158,8 +162,8 @@ export default function PodcastPage() {
     enabled: pollingEnabled,
   })
 
-  function handlePlay(podcast: Podcast) {
-    startPodcast(podcast.id)
+  function handlePlay(view: EpisodeCardView) {
+    void actions.startEpisode(view.id)
   }
 
   function renderContent() {
@@ -185,22 +189,22 @@ export default function PodcastPage() {
 
     return (
       <div className="podcast-grid">
-        {podcasts.map((podcast) => {
-          const savedPosition = getSavedPosition(podcast.id)
+        {podcasts.map((view) => {
+          const position = playback.savedPosition(view.id, view.durationSeconds)
           return (
             <PodcastCard
-              key={podcast.id}
-              podcast={podcast}
+              key={view.id}
+              episode={view}
               onPlay={handlePlay}
-              onPlayNext={(p) => { void playNextInQueue(p) }}
-              onAddToQueue={(p) => { void addToQueue(p) }}
-              savedPosition={savedPosition > 0 ? savedPosition : undefined}
+              onPlayNext={(v) => { void actions.playNext(toQueueEntry(v)) }}
+              onAddToQueue={(v) => { void actions.addToQueue(toQueueEntry(v)) }}
+              savedPosition={position !== null && position > 0 ? position : undefined}
               // 再生中強調（D24）: 判定はページ責務（PodcastCard を Context 非依存に保つ）
-              playing={state.currentPodcast?.id === podcast.id}
+              playing={playingId === view.id}
               // オフライン保存（issue #167）: 状態・ハンドラもページ責務として注入する
-              cached={cachedIds.has(podcast.id)}
-              onDownload={(p) => void handleDownload(p)}
-              justCompleted={justCompletedIds.has(podcast.id)}
+              cached={cachedIds.has(view.id)}
+              onDownload={(v) => void handleDownload(v)}
+              justCompleted={justCompletedIds.has(view.id)}
             />
           )
         })}

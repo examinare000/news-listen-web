@@ -1,44 +1,44 @@
 'use client'
 
 import React, { useState, useEffect, useCallback, useRef } from 'react'
-import { useApp } from '@/contexts/AppContext'
-import { useStreak } from '@/contexts/StreakContext'
-import { PLAYBACK_SPEEDS } from '@/hooks/useAudioPlayer'
-import { useLocalStorage } from '@/hooks/useLocalStorage'
+import { usePreferences } from '@/contexts/PreferencesProvider'
+import { useStreak } from '@/contexts/StreakProvider'
+import { usePlayback } from '@/contexts/PlaybackProvider'
+import { PLAYBACK_SPEEDS } from '@/lib/playback/domain/session'
+import type { PlaybackSpeed } from '@/lib/playback/domain/session'
 import { useToast } from '@/components/ui/Toast'
-import { createApiClient, ApiError } from '@/lib/api'
-import { KEY_DEFAULT_PLAYBACK_SPEED, KEY_SFX_ENABLED } from '@/lib/config'
+import { useLearningQueries } from '@/contexts/useLearningQueries'
+import { usePreferencesCommands } from '@/contexts/usePreferencesCommands'
+import { usePreferencesQueries } from '@/contexts/usePreferencesQueries'
+import { useCatalogQueries } from '@/contexts/useCatalogQueries'
+import type { QuotaView } from '@/lib/catalog/application/readModels'
+import type { SuggestionView } from '@/lib/learning/application/readModels'
+import { DEFAULT_DIFFICULTY, DIFFICULTY_LEVELS } from '@/lib/shared/difficulty'
+import type { DifficultyLevel } from '@/lib/shared/difficulty'
+import {
+  WEEKLY_GOALS,
+  defaultPlaybackSpeed,
+  sfxEnabled,
+  timeFormat,
+} from '@/lib/preferences/domain/settings'
+import type { WeeklyGoal } from '@/lib/preferences/domain/settings'
 import { DIFFICULTY_LABELS } from '@/components/ui/DifficultyBadge'
 import { AccountSection } from '@/components/ui/AccountSection'
 import { PushNotificationSection } from '@/components/PushNotificationSection'
-import { DEFAULT_DIFFICULTY } from '@/types/index'
-import type { DifficultyLevel, GenerationQuota, DifficultySuggestion } from '@/types/index'
-import { formatDuration, formatBytes, formatDate } from '@/lib/format'
-import { listCachedEpisodes, estimateUsage, deleteAudio, deleteAllAudio, type CachedEpisodeMeta, type StorageEstimate } from '@/lib/audioCache'
-
-type TimeFormat = 'absolute' | 'relative'
-
-const DIFFICULTY_OPTIONS: Array<DifficultyLevel> = [
-  'toeic_600',
-  'toeic_900',
-  'ielts_55',
-  'ielts_7',
-  'eiken_2',
-  'eiken_p1',
-]
-const WEEKLY_GOALS = [3, 5, 7, 10] as const
+import { formatDuration, formatBytes, formatDate } from '@/lib/presentation/format'
+import type { OfflineEpisodeView, StorageUsageView } from '@/lib/playback/application/readModels'
 
 export default function SettingsPage() {
-  const { state, dispatch, setTimeFormat } = useApp()
+  const { get, set } = usePreferences()
   const { streak } = useStreak()
   const { showToast } = useToast()
+  const learningQueries = useLearningQueries()
+  const commands = usePreferencesCommands()
+  const queries = usePreferencesQueries()
+  const catalogQueries = useCatalogQueries()
 
-  const [defaultSpeed, setDefaultSpeed] = useLocalStorage<number>(KEY_DEFAULT_PLAYBACK_SPEED, 1.0)
-  // WHY: 効果音は端末の利用環境に依存する好みなので、サーバーのユーザー設定や
-  // 消去分類を増やさず、この端末の localStorage だけに保存する（ADR-088）。
-  const [sfxEnabled, setSfxEnabled] = useLocalStorage<boolean>(KEY_SFX_ENABLED, true)
   const [defaultDifficulty, setDefaultDifficulty] = useState<DifficultyLevel>(DEFAULT_DIFFICULTY)
-  const [weeklyGoal, setWeeklyGoal] = useState<(typeof WEEKLY_GOALS)[number]>(3)
+  const [weeklyGoal, setWeeklyGoal] = useState<WeeklyGoal>(3)
   // issue #164: 設定読み込み失敗をサイレントにせず、トースト + 再試行導線を出すための状態。
   const [preferencesLoadError, setPreferencesLoadError] = useState(false)
   const weeklyGoalTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -46,9 +46,19 @@ export default function SettingsPage() {
   // Load preferences on mount (C群#13)
   const loadPreferences = useCallback(async () => {
     try {
-      const prefs = await createApiClient().getPreferences()
-      setDefaultDifficulty(prefs.default_difficulty)
-      setWeeklyGoal(prefs.weekly_goal_episodes ?? 3)
+      const result = await queries.getServerPreferences()
+      if (!result.ok) {
+        // Fallback to DEFAULT_DIFFICULTY if fetch fails
+        setDefaultDifficulty(DEFAULT_DIFFICULTY)
+        setPreferencesLoadError(true)
+        showToast('設定の読み込みに失敗しました', 'error')
+        return
+      }
+      const view = result.value
+      setDefaultDifficulty(view.defaultDifficulty)
+      setWeeklyGoal(view.weeklyGoal)
+      // サーバーが正本（web-dec-12）。端末に残る値は捨てる。読み込み失敗では触れない。
+      set(defaultPlaybackSpeed, view.defaultPlaybackSpeed)
       setPreferencesLoadError(false)
     } catch {
       // Fallback to DEFAULT_DIFFICULTY if fetch fails
@@ -56,32 +66,36 @@ export default function SettingsPage() {
       setPreferencesLoadError(true)
       showToast('設定の読み込みに失敗しました', 'error')
     }
-  }, [showToast])
+  }, [queries, set, showToast])
 
   useEffect(() => {
     void loadPreferences()
   }, [loadPreferences])
 
   // issue #164 / ADR-061: 生成残回数の可視化。
-  const [quota, setQuota] = useState<GenerationQuota | null>(null)
+  const [quota, setQuota] = useState<QuotaView | null>(null)
   const [quotaLoadError, setQuotaLoadError] = useState(false)
 
   const loadQuota = useCallback(async () => {
     try {
-      const q = await createApiClient().getGenerationQuota()
-      setQuota(q)
-      setQuotaLoadError(false)
-    } catch (err) {
-      // WHY: 404（エンドポイント未実装）時は graceful degradation — quota セクション全体を非表示。
-      // 404 以外（500・ネットワーク等）はエラーバナーを表示して再試行導線を出す。
-      if (err instanceof ApiError && err.status === 404) {
-        setQuota(null)
-        setQuotaLoadError(false)
-      } else {
-        setQuotaLoadError(true)
+      const result = await catalogQueries.getGenerationQuota()
+      if (!result.ok) {
+        // WHY: 404（エンドポイント未実装）時は graceful degradation — quota セクション全体を非表示。
+        // 404 以外（500・ネットワーク等）はエラーバナーを表示して再試行導線を出す。
+        if (result.failure.kind === 'not_found') {
+          setQuota(null)
+          setQuotaLoadError(false)
+        } else {
+          setQuotaLoadError(true)
+        }
+        return
       }
+      setQuota(result.value)
+      setQuotaLoadError(false)
+    } catch {
+      setQuotaLoadError(true)
     }
-  }, [])
+  }, [catalogQueries])
 
   useEffect(() => {
     void loadQuota()
@@ -90,16 +104,12 @@ export default function SettingsPage() {
   // ADR-071 F3: おすすめ難易度バナー。has_suggestion=false や取得失敗（404含む・旧デプロイ等）は
   // 常にバナー非表示へ倒す（quota/streak と異なり 500 でも再試行導線は出さない。非破壊の推奨に過ぎず、
   // 出し損ねても実害が無いため画面を壊さない方を優先する。ADR-071 決定6）。
-  const [suggestion, setSuggestion] = useState<DifficultySuggestion | null>(null)
+  const [suggestion, setSuggestion] = useState<SuggestionView | null>(null)
 
   const loadSuggestion = useCallback(async () => {
-    try {
-      const s = await createApiClient().getDifficultySuggestion()
-      setSuggestion(s.has_suggestion ? s : null)
-    } catch {
-      setSuggestion(null)
-    }
-  }, [])
+    // getDifficultySuggestion は reject せず、提案なし・取得失敗は null で返す。
+    setSuggestion(await learningQueries.getDifficultySuggestion())
+  }, [learningQueries])
 
   useEffect(() => {
     void loadSuggestion()
@@ -118,33 +128,29 @@ export default function SettingsPage() {
   }
 
   // issue #167: オフラインキャッシュ（ダウンロード済みエピソード）の一覧・使用量・削除。
-  const [cachedEpisodes, setCachedEpisodes] = useState<CachedEpisodeMeta[]>([])
-  const [usage, setUsage] = useState<StorageEstimate | null>(null)
+  const { offline } = usePlayback()
+  const [cachedEpisodes, setCachedEpisodes] = useState<ReadonlyArray<OfflineEpisodeView>>([])
+  const [usage, setUsage] = useState<StorageUsageView | null>(null)
 
   const loadOfflineCache = useCallback(async () => {
-    const [episodes, estimate] = await Promise.all([listCachedEpisodes(), estimateUsage()])
+    const [episodes, estimate] = await Promise.all([offline.list(), offline.usage()])
     setCachedEpisodes(episodes)
     setUsage(estimate)
-  }, [])
+  }, [offline])
 
   useEffect(() => {
     void loadOfflineCache()
   }, [loadOfflineCache])
 
   async function handleDeleteCachedEpisode(id: string) {
-    await deleteAudio(id)
+    await offline.remove(id)
     await loadOfflineCache()
   }
 
   async function handleDeleteAllCachedEpisodes() {
-    await deleteAllAudio()
+    await offline.clear()
     await loadOfflineCache()
   }
-
-  // WHY: 2連続変更でレスポンス順が入れ替わると、後勝ちした保存成功後に先行の失敗が
-  // サーバー保存済み値を上書きする可能性がある。リクエスト連番で最新リクエストの結果のみを
-  // UI に反映し、stale な応答は無視する。
-  const difficultyRequestIdRef = useRef(0)
 
   // Handle difficulty change (C群#13)
   async function handleDifficultyChange(newDifficulty: DifficultyLevel) {
@@ -152,33 +158,47 @@ export default function SettingsPage() {
     const previousDifficulty = defaultDifficulty
     setDefaultDifficulty(newDifficulty)
 
-    // リクエスト連番を増加
-    const requestId = ++difficultyRequestIdRef.current
-
     try {
-      await createApiClient().updatePreferences({ default_difficulty: newDifficulty })
-      // 最新リクエストの場合のみ UI に反映（stale な成功は無視）
-      if (requestId === difficultyRequestIdRef.current) {
-        // 成功時は UI をそのまま保持（既に newDifficulty に更新済み）
-      }
-    } catch {
-      // 最新リクエストの場合のみロールバック（stale な失敗は無視）
-      if (requestId === difficultyRequestIdRef.current) {
+      // 最新の要求だけを反映する連番は command が持つ。stale な結果は何もしない。
+      const result = await commands.setDefaultDifficulty(newDifficulty)
+      if (!result.ok) {
         // サイレント失敗を廃止: 保存失敗をユーザーに伝え、UI をサーバー確認済みの値へ戻す。
         setDefaultDifficulty(previousDifficulty)
         showToast('難易度設定の保存に失敗しました', 'error')
       }
+    } catch {
+      setDefaultDifficulty(previousDifficulty)
+      showToast('難易度設定の保存に失敗しました', 'error')
     }
   }
 
-  function handleWeeklyGoalChange(goal: (typeof WEEKLY_GOALS)[number]) {
+  // 端末への書込と失敗時の戻しは command（web-dec-212）。ここは失敗の toast だけを出す（stale な結果は何もしない）。
+  async function handleSpeedChange(newSpeed: PlaybackSpeed) {
+    try {
+      const result = await commands.setDefaultPlaybackSpeed(newSpeed)
+      if (!result.ok) {
+        showToast('再生速度の保存に失敗しました', 'error')
+      }
+    } catch {
+      showToast('再生速度の保存に失敗しました', 'error')
+    }
+  }
+
+  function handleWeeklyGoalChange(goal: WeeklyGoal) {
     const previousGoal = weeklyGoal
     setWeeklyGoal(goal)
 
     if (weeklyGoalTimeoutRef.current) clearTimeout(weeklyGoalTimeoutRef.current)
 
     weeklyGoalTimeoutRef.current = setTimeout(() => {
-      createApiClient().updatePreferences({ weekly_goal_episodes: goal })
+      commands
+        .setWeeklyGoal(goal)
+        .then((result) => {
+          if (!result.ok) {
+            setWeeklyGoal(previousGoal)
+            showToast('学習目標の保存に失敗しました', 'error')
+          }
+        })
         .catch(() => {
           setWeeklyGoal(previousGoal)
           showToast('学習目標の保存に失敗しました', 'error')
@@ -221,8 +241,8 @@ export default function SettingsPage() {
             <select
               id="time-format"
               className="select-input"
-              value={state.timeFormat}
-              onChange={(e) => setTimeFormat(e.target.value as TimeFormat)}
+              value={get(timeFormat)}
+              onChange={(e) => set(timeFormat, timeFormat.normalize(e.target.value))}
             >
               <option value="absolute">絶対表記（M/D HH:MM）</option>
               <option value="relative">相対表記（3時間前）</option>
@@ -234,13 +254,15 @@ export default function SettingsPage() {
               <div className="settings-row-label">効果音</div>
               <div className="settings-row-desc">クイズの採点や Star 確定時の控えめな操作音</div>
             </div>
+            {/* WHY: 効果音は端末の利用環境に依存する好みなので、サーバーのユーザー設定や
+                消去分類を増やさず、この端末だけに保存する（ADR-088）。 */}
             <button
               type="button"
-              className={sfxEnabled ? 'preference-toggle on' : 'preference-toggle'}
+              className={get(sfxEnabled) ? 'preference-toggle on' : 'preference-toggle'}
               role="switch"
               aria-label="効果音"
-              aria-checked={sfxEnabled}
-              onClick={() => setSfxEnabled((enabled) => !enabled)}
+              aria-checked={get(sfxEnabled)}
+              onClick={() => set(sfxEnabled, !get(sfxEnabled))}
             >
               <span className="preference-toggle-thumb" aria-hidden="true" />
             </button>
@@ -326,7 +348,7 @@ export default function SettingsPage() {
                 <div className="settings-row-label">今月の残り生成回数</div>
                 <div className="settings-row-desc">
                   {quota.monthly.remaining ?? 0} / {quota.monthly.limit} 回（
-                  {formatDate(quota.monthly.reset_at)}にリセット）
+                  {formatDate(quota.monthly.resetAt)}にリセット）
                 </div>
               </div>
             </div>
@@ -343,14 +365,8 @@ export default function SettingsPage() {
             <select
               id="default-speed"
               className="select-input"
-              value={defaultSpeed}
-              onChange={(e) => {
-                const speed = Number(e.target.value)
-                setDefaultSpeed(speed)
-                // Reflect the new default speed in AppContext so AudioPlayerBar
-                // selector and subsequent playback pick it up immediately (spec §10.5).
-                dispatch({ type: 'SET_SPEED', speed })
-              }}
+              value={get(defaultPlaybackSpeed)}
+              onChange={(e) => void handleSpeedChange(defaultPlaybackSpeed.normalize(Number(e.target.value)))}
             >
               {PLAYBACK_SPEEDS.map((s) => (
                 <option key={s} value={s}>
@@ -374,7 +390,7 @@ export default function SettingsPage() {
               value={defaultDifficulty}
               onChange={(e) => handleDifficultyChange(e.target.value as DifficultyLevel)}
             >
-              {DIFFICULTY_OPTIONS.map((d) => (
+              {DIFFICULTY_LEVELS.map((d) => (
                 <option key={d} value={d}>
                   {DIFFICULTY_LABELS[d]}
                 </option>
@@ -440,11 +456,11 @@ export default function SettingsPage() {
               <div>
                 <div className="settings-row-label">連続聴取日数</div>
                 <div className="settings-row-desc">
-                  {streak.last_listened_day === null
+                  {streak.lastListenedDay === null
                     ? 'まだ聴取記録がありません'
-                    : streak.current_streak_days === 0
-                      ? `連続0日・最終聴取日 ${streak.last_listened_day}`
-                      : `${streak.current_streak_days}日連続${streak.today_listened ? '・本日分は聴取済み' : ''}`}
+                    : streak.days === 0
+                      ? `連続0日・最終聴取日 ${streak.lastListenedDay}`
+                      : `${streak.days}日連続${streak.todayListened ? '・本日分は聴取済み' : ''}`}
                 </div>
               </div>
             </div>
@@ -479,16 +495,16 @@ export default function SettingsPage() {
           ) : (
             <>
               {cachedEpisodes.map((ep) => (
-                <div className="settings-row" key={ep.id} data-testid={`offline-cache-item-${ep.id}`}>
+                <div className="settings-row" key={ep.episodeId} data-testid={`offline-cache-item-${ep.episodeId}`}>
                   <div>
                     <div className="settings-row-label">{ep.title}</div>
-                    <div className="settings-row-desc">{formatDuration(ep.duration_seconds)}</div>
+                    <div className="settings-row-desc">{formatDuration(ep.durationSeconds)}</div>
                   </div>
                   <button
                     type="button"
                     className="btn btn-ghost"
                     aria-label="削除"
-                    onClick={() => void handleDeleteCachedEpisode(ep.id)}
+                    onClick={() => void handleDeleteCachedEpisode(ep.episodeId)}
                   >
                     削除
                   </button>

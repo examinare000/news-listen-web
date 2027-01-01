@@ -1,6 +1,6 @@
 'use client'
 
-import { useAuth } from '@/contexts/AuthContext'
+import { useAuth } from '@/contexts/AuthProvider'
 import { useWebPushSubscription } from '@/hooks/useWebPushSubscription'
 
 /**
@@ -8,7 +8,7 @@ import { useWebPushSubscription } from '@/hooks/useWebPushSubscription'
  * 端末の既存購読をサーバへ再送する、何も描画しない部品。
  */
 export function PushReregistration() {
-  const { status } = useAuth()
-  useWebPushSubscription({ authStatus: status })
+  const { view } = useAuth()
+  useWebPushSubscription({ authStatus: view.status === 'authenticated' ? 'authenticated' : 'unknown' })
   return null
 }

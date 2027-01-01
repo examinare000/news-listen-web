@@ -2,70 +2,67 @@
 
 import React, { useState, useEffect, useCallback } from 'react'
 import Link from 'next/link'
-import { createApiClient } from '@/lib/api'
+import { claimUnnotifiedAchievements } from '@/contexts/seenAchievementsSession'
+import { useLearningCommands } from '@/contexts/useLearningCommands'
+import { useLearningQueries } from '@/contexts/useLearningQueries'
+import { useSfx } from '@/contexts/SfxProvider'
+import { ACHIEVEMENT_IDS } from '@/lib/learning/domain/achievements'
+import type { AchievementId } from '@/lib/learning/domain/achievements'
+import { historyProgress, progress } from '@/lib/learning/domain/weeklyGoal'
+import type { DashboardView, VocabularySummary } from '@/lib/learning/application/readModels'
 import { DIFFICULTY_LABELS } from '@/components/ui/DifficultyBadge'
 import { useToast } from '@/components/ui/Toast'
-import { playSfx } from '@/lib/sfx'
-import type {
-  LearningDashboard,
-  VocabularyListResponse,
-  VocabularyTestSessionResponse,
-} from '@/types/index'
 
-const ACHIEVEMENT_CATALOG = [
-  { id: 'first_episode_completed', name: '初回エピソード完聴', description: 'はじめてエピソードを最後まで聴く' },
-  { id: 'first_quiz_correct', name: '初回クイズ正解', description: 'はじめて理解度クイズに正解する' },
-  { id: 'streak_7', name: '7 日連続聴取', description: '7 日間連続で聴く' },
-  { id: 'streak_30', name: '30 日連続聴取', description: '30 日間連続で聴く' },
-  { id: 'streak_100', name: '100 日連続聴取', description: '100 日間連続で聴く' },
-  { id: 'completed_10', name: '累計 10 本完聴', description: 'エピソードを累計 10 本聴き終える' },
-  { id: 'completed_50', name: '累計 50 本完聴', description: 'エピソードを累計 50 本聴き終える' },
-] as const
+// id の集合と順は domain の ACHIEVEMENT_IDS が持つ。ここは id → 表示文言の対応だけで、Record の型が key の過不足を検査する。
+const ACHIEVEMENT_TEXTS: Readonly<Record<AchievementId, { readonly name: string; readonly description: string }>> = {
+  first_episode_completed: { name: '初回エピソード完聴', description: 'はじめてエピソードを最後まで聴く' },
+  first_quiz_correct: { name: '初回クイズ正解', description: 'はじめて理解度クイズに正解する' },
+  streak_7: { name: '7 日連続聴取', description: '7 日間連続で聴く' },
+  streak_30: { name: '30 日連続聴取', description: '30 日間連続で聴く' },
+  streak_100: { name: '100 日連続聴取', description: '100 日間連続で聴く' },
+  completed_10: { name: '累計 10 本完聴', description: 'エピソードを累計 10 本聴き終える' },
+  completed_50: { name: '累計 50 本完聴', description: 'エピソードを累計 50 本聴き終える' },
+}
 
-// 正答率（0-1）を四捨五入した % 表記へ整形する（ADR-072: quiz.average_correct_rate / trend 用）。
-// 小さな用途のため lib/format.ts に切り出さず、このページに閉じる。
+// 通知の id はサーバー由来の string。未知の id は従来どおり toast を出さない（自身の key だけを見て prototype の key を除く）。
+function achievementTextOf(id: string): { readonly name: string; readonly description: string } | undefined {
+  return Object.prototype.hasOwnProperty.call(ACHIEVEMENT_TEXTS, id) ? ACHIEVEMENT_TEXTS[id as AchievementId] : undefined
+}
+
+// 正答率（0-1）を四捨五入した % 表記へ整形する（ADR-072: quiz.averageCorrectRate / trend 用）。
+// 小さな用途のため lib/presentation/format.ts に切り出さず、このページに閉じる。
 function formatPercent(rate: number): string {
   return `${Math.round(rate * 100)}%`
 }
 
 export default function DashboardPage() {
   const { showToast } = useToast()
-  const [dashboard, setDashboard] = useState<LearningDashboard | null>(null)
-  const [vocabulary, setVocabulary] = useState<VocabularyListResponse | null>(null)
-  const [testSession, setTestSession] = useState<VocabularyTestSessionResponse | null>(null)
+  const { play } = useSfx()
+  const queries = useLearningQueries()
+  const commands = useLearningCommands()
+  const [dashboard, setDashboard] = useState<DashboardView | null>(null)
+  const [vocabulary, setVocabulary] = useState<VocabularySummary | null>(null)
+  const [dueTestCount, setDueTestCount] = useState<number | null>(null)
   const [loadError, setLoadError] = useState(false)
 
   const loadDashboard = useCallback(async () => {
-    const client = createApiClient()
-    const [dashboardResult, vocabularyResult, sessionResult] = await Promise.allSettled([
-      client.getLearningDashboard(),
-      client.getVocabulary?.(),
-      client.getVocabularyTestSession?.(),
-    ])
+    // 3 つは独立で、取れなかった slot（null）は前の値を保つ。
+    const result = await queries.getDashboard()
 
-    if (dashboardResult.status === 'fulfilled') {
-      const data = dashboardResult.value
-      const seenIdsJson = typeof window !== 'undefined' ? localStorage.getItem('seen_achievement_ids') : null
-      const seenIds = seenIdsJson ? JSON.parse(seenIdsJson) as string[] : []
-      const seenIdsSet = new Set(seenIds)
-
-      const newlyUnlockedAndUnseen = data.achievements.filter(
-        (achievement) => !seenIdsSet.has(achievement.id),
-      )
-      if (newlyUnlockedAndUnseen.length > 0) {
-        playSfx('achievement')
-        for (const achievement of newlyUnlockedAndUnseen) {
-          const catalogEntry = ACHIEVEMENT_CATALOG.find((item) => item.id === achievement.id)
-          if (catalogEntry) {
-            showToast(`実績を解錠しました：${catalogEntry.name}`, 'success')
+    if (result.dashboard !== null) {
+      // 並行する取得（再試行・unmount → 再 mount）はどちらも既読の書込み前に未通知を確定するので、同期区間で session の記憶を引く。
+      const newlyUnlocked = claimUnnotifiedAchievements(result.dashboard.newlyUnlocked)
+      if (newlyUnlocked.length > 0) {
+        play('achievement')
+        for (const id of newlyUnlocked) {
+          const text = achievementTextOf(id)
+          if (text) {
+            showToast(`実績を解錠しました：${text.name}`, 'success')
           }
-          seenIdsSet.add(achievement.id)
         }
-        if (typeof window !== 'undefined') {
-          localStorage.setItem('seen_achievement_ids', JSON.stringify(Array.from(seenIdsSet)))
-        }
+        await commands.markAchievementsSeen(newlyUnlocked)
       }
-      setDashboard(data)
+      setDashboard(result.dashboard)
       setLoadError(false)
     } else {
       // WHY: 404（未実装）・500・ネットワーク断のいずれも同じ扱い ── ADR-072 決定5/決定8 の
@@ -75,13 +72,9 @@ export default function DashboardPage() {
       setLoadError(true)
     }
 
-    if (vocabularyResult.status === 'fulfilled' && vocabularyResult.value) {
-      setVocabulary(vocabularyResult.value)
-    }
-    if (sessionResult.status === 'fulfilled' && sessionResult.value) {
-      setTestSession(sessionResult.value)
-    }
-  }, [showToast])
+    if (result.vocabulary !== null) setVocabulary(result.vocabulary)
+    if (result.dueTestCount !== null) setDueTestCount(result.dueTestCount)
+  }, [queries, commands, showToast, play])
 
   useEffect(() => {
     void loadDashboard()
@@ -89,13 +82,13 @@ export default function DashboardPage() {
 
   function renderStreakDesc() {
     const streak = dashboard!.streak
-    if (streak.last_listened_day === null) {
+    if (streak.lastListenedDay === null) {
       return 'まだ聴取記録がありません'
     }
-    if (streak.current_streak_days === 0) {
-      return `連続0日・最終聴取日 ${streak.last_listened_day}`
+    if (streak.days === 0) {
+      return `連続0日・最終聴取日 ${streak.lastListenedDay}`
     }
-    return `${streak.current_streak_days}日連続${streak.today_listened ? '・本日分は聴取済み' : ''}`
+    return `${streak.days}日連続${streak.todayListened ? '・本日分は聴取済み' : ''}`
   }
 
   function renderQuizSection() {
@@ -111,11 +104,11 @@ export default function DashboardPage() {
         </div>
         <div className="settings-row">
           <div className="settings-row-label">クイズ済みエピソード数</div>
-          <div>{quiz.quizzed_episodes}件</div>
+          <div>{quiz.quizzedEpisodes}件</div>
         </div>
         <div className="settings-row">
           <div className="settings-row-label">平均正答率</div>
-          <div>{quiz.average_correct_rate === null ? '-' : formatPercent(quiz.average_correct_rate)}</div>
+          <div>{quiz.averageCorrectRate === null ? '-' : formatPercent(quiz.averageCorrectRate)}</div>
         </div>
         {quiz.trend.length === 0 ? (
           <div className="settings-row">
@@ -123,9 +116,9 @@ export default function DashboardPage() {
           </div>
         ) : (
           quiz.trend.map((point) => (
-            <div className="settings-row" key={point.graded_at}>
-              <div className="settings-row-desc">{point.graded_at.slice(0, 10)}</div>
-              <div>{formatPercent(point.correct_rate)}</div>
+            <div className="settings-row" key={point.gradedAt}>
+              <div className="settings-row-desc">{point.gradedDay}</div>
+              <div>{formatPercent(point.correctRate)}</div>
             </div>
           ))
         )}
@@ -134,7 +127,7 @@ export default function DashboardPage() {
   }
 
   function renderMonthlyActivitySection() {
-    const activity = dashboard!.monthly_activity
+    const activity = dashboard!.monthly
     return (
       <section className="settings-section">
         <div className="settings-section-header">
@@ -152,7 +145,7 @@ export default function DashboardPage() {
             <div className="engagement-bar-row" key={entry.month}>
               <div className="engagement-bar-copy">
                 <span>{entry.month}</span>
-                <span>{entry.active_days}日</span>
+                <span>{entry.activeDays}日</span>
               </div>
               <div
                 className="engagement-meter"
@@ -160,9 +153,9 @@ export default function DashboardPage() {
                 aria-label={`${entry.month}の活動日数`}
                 aria-valuemin={0}
                 aria-valuemax={31}
-                aria-valuenow={entry.active_days}
+                aria-valuenow={entry.activeDays}
               >
-                <span style={{ transform: `scaleX(${Math.min(entry.active_days / 31, 1)})` }} />
+                <span style={{ transform: `scaleX(${Math.min(entry.activeDays / 31, 1)})` }} />
               </div>
             </div>
           ))
@@ -172,7 +165,7 @@ export default function DashboardPage() {
   }
 
   function renderWeeklyGoalSection() {
-    const weeklyGoal = dashboard?.weekly_goal
+    const weeklyGoal = dashboard?.weeklyGoal
     if (!weeklyGoal) return null
     return (
       <section className="settings-section">
@@ -181,22 +174,19 @@ export default function DashboardPage() {
         </div>
         <div className="weekly-progress">
           <p className="weekly-progress-copy">
-            今週 {weeklyGoal.completed_this_week}/{weeklyGoal.goal_episodes} 本
+            今週 {weeklyGoal.completedThisWeek}/{weeklyGoal.goalEpisodes} 本
           </p>
           <div
             className="engagement-meter weekly"
             role="meter"
             aria-label="今週の学習目標進捗"
             aria-valuemin={0}
-            aria-valuemax={weeklyGoal.goal_episodes}
-            aria-valuenow={weeklyGoal.completed_this_week}
+            aria-valuemax={weeklyGoal.goalEpisodes}
+            aria-valuenow={weeklyGoal.completedThisWeek}
           >
             <span
               style={{
-                transform: `scaleX(${Math.min(
-                  weeklyGoal.completed_this_week / weeklyGoal.goal_episodes,
-                  1,
-                )})`,
+                transform: `scaleX(${progress(weeklyGoal.completedThisWeek, weeklyGoal.goalEpisodes)})`,
               }}
             />
           </div>
@@ -219,7 +209,7 @@ export default function DashboardPage() {
                 >
                   <span
                     style={{
-                      transform: `scaleX(${Math.min(record.completed / Math.max(record.goal, 1), 1)})`,
+                      transform: `scaleX(${historyProgress(record.completed, record.goal)})`,
                     }}
                   />
                 </div>
@@ -243,18 +233,19 @@ export default function DashboardPage() {
           <h2 className="settings-section-title">実績</h2>
         </div>
         <div className="achievement-list">
-          {ACHIEVEMENT_CATALOG.map((catalogItem) => {
-            const unlocked = unlockedById.get(catalogItem.id)
+          {ACHIEVEMENT_IDS.map((id) => {
+            const unlocked = unlockedById.get(id)
+            const text = ACHIEVEMENT_TEXTS[id]
             return (
               <article
-                key={catalogItem.id}
+                key={id}
                 className={unlocked ? 'achievement-item unlocked' : 'achievement-item locked'}
               >
                 <div>
-                  <h3>{catalogItem.name}</h3>
-                  <p>{catalogItem.description}</p>
+                  <h3>{text.name}</h3>
+                  <p>{text.description}</p>
                 </div>
-                {unlocked && <span>解錠: {unlocked.unlocked_at}</span>}
+                {unlocked && <span>解錠: {unlocked.unlockedAt}</span>}
               </article>
             )
           })}
@@ -272,19 +263,19 @@ export default function DashboardPage() {
             <h2 className="settings-section-title">登録語彙</h2>
             <p className="settings-row-desc">{vocabulary.count} 語</p>
           </div>
-          {testSession && testSession.items.length > 0 ? (
+          {dueTestCount !== null && dueTestCount > 0 ? (
             <Link href="/vocabulary-test" className="btn btn-primary">
               単語テスト
             </Link>
           ) : null}
         </div>
-        {vocabulary.vocabulary.slice(0, 5).map((item) => (
-          <div className="settings-row vocabulary-row" key={item.vocabulary_id}>
+        {vocabulary.items.slice(0, 5).map((item) => (
+          <div className="settings-row vocabulary-row" key={item.id}>
             <div>
               <div className="settings-row-label">{item.term}</div>
               <div className="settings-row-desc">{item.meaning}</div>
             </div>
-            <time dateTime={item.registered_at}>{item.registered_at.slice(0, 10)}</time>
+            <time dateTime={item.registeredAt}>{item.registeredDay}</time>
           </div>
         ))}
       </section>
@@ -304,7 +295,7 @@ export default function DashboardPage() {
       )
     }
 
-    const difficultyLabel = DIFFICULTY_LABELS[dashboard.current_difficulty] ?? dashboard.current_difficulty
+    const difficultyLabel = DIFFICULTY_LABELS[dashboard.currentDifficulty] ?? dashboard.currentDifficulty
 
     return (
       <>
@@ -338,11 +329,11 @@ export default function DashboardPage() {
           </div>
           <div className="settings-row">
             <div className="settings-row-label">生成済みエピソード数</div>
-            <div>{dashboard.total_episodes}</div>
+            <div>{dashboard.totalEpisodes}</div>
           </div>
           <div className="settings-row">
             <div className="settings-row-label">習得語彙数</div>
-            <div>{dashboard.vocabulary_acquired}</div>
+            <div>{dashboard.vocabularyAcquired}</div>
           </div>
           <div className="settings-row">
             <div className="settings-row-label">現在の難易度</div>

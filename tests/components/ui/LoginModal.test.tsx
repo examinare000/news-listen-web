@@ -6,15 +6,9 @@ import { LoginModal } from '@/components/ui/LoginModal'
 
 const login = vi.fn()
 
-vi.mock('@/contexts/AuthContext', () => ({
+vi.mock('@/contexts/AuthProvider', () => ({
   useAuth: () => ({ login, status: 'unauthenticated', user: null, logout: vi.fn(), refreshMe: vi.fn() }),
 }))
-
-// LoginModal は ApiError の status を見て文言を切り替えるため実クラスを使う。
-vi.mock('@/lib/api', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@/lib/api')>()
-  return actual
-})
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -22,7 +16,7 @@ beforeEach(() => {
 
 describe('LoginModal', () => {
   test('submits username and password to login()', async () => {
-    login.mockResolvedValue(undefined)
+    login.mockResolvedValue({ ok: true, value: undefined })
     render(<LoginModal />)
 
     await userEvent.type(screen.getByLabelText('ユーザーID'), 'alice')
@@ -40,8 +34,7 @@ describe('LoginModal', () => {
   })
 
   test('shows generic error message on 401', async () => {
-    const { ApiError } = await import('@/lib/api')
-    login.mockRejectedValue(new ApiError(401, 'Invalid username or password'))
+    login.mockResolvedValue({ ok: false, failure: { kind: 'unauthorized' } })
     render(<LoginModal />)
 
     await userEvent.type(screen.getByLabelText('ユーザーID'), 'alice')

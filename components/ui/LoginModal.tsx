@@ -1,11 +1,10 @@
 'use client'
 
 import React, { useEffect, useState } from 'react'
-import { useAuth } from '@/contexts/AuthContext'
-import { ApiError } from '@/lib/api'
+import { useAuth } from '@/contexts/AuthProvider'
 import { useFocusTrap } from '@/hooks/useFocusTrap'
 import { BrandLogo } from '@/components/ui/BrandLogo'
-import { createRealWebAuthnBrowserPort } from '@/lib/webauthnBrowserPort'
+import { usePasskeySupport } from '@/contexts/usePasskeySupport'
 
 interface LoginModalProps {
   /**
@@ -16,7 +15,7 @@ interface LoginModalProps {
 }
 
 // 接続設定（SetupModal）の後、未ログイン時に表示するログイン画面。
-// 認証はサーバーサイドセッション（httpOnly Cookie）。成功すると AuthContext が
+// 認証はサーバーサイドセッション（httpOnly Cookie）。成功すると AuthProvider が
 // 'authenticated' になり、上位のゲート（app/page.tsx）がフィードへ進める。
 export function LoginModal({ onClose }: LoginModalProps = {}) {
   const { login, loginWithPasskey } = useAuth()
@@ -25,7 +24,8 @@ export function LoginModal({ onClose }: LoginModalProps = {}) {
   const [error, setError] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [submittingPasskey, setSubmittingPasskey] = useState(false)
-  const [supportsPasskey, setSupportsPasskey] = useState(true)
+  // WHY: WebAuthn 非対応環境（古いブラウザ等）では Passkey ボタンを disabled にし、試行できない状態にする。
+  const supportsPasskey = usePasskeySupport()
   const dialogRef = useFocusTrap<HTMLDivElement>()
 
   // onClose 指定時のみ Escape で閉じる（useFocusTrap は Tab トラップのみを扱い、
@@ -39,13 +39,6 @@ export function LoginModal({ onClose }: LoginModalProps = {}) {
     return () => document.removeEventListener('keydown', handleKeyDown)
   }, [onClose])
 
-  // WHY: WebAuthn 非対応環境（古いブラウザ等）では Passkey ボタンを disabled にし、
-  //      ユーザーが試行できない状態にする。port 経由で判定を集約。
-  useEffect(() => {
-    const port = createRealWebAuthnBrowserPort()
-    setSupportsPasskey(port.supportsWebAuthn())
-  }, [])
-
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
     if (!username || !password) {
@@ -55,14 +48,18 @@ export function LoginModal({ onClose }: LoginModalProps = {}) {
     setSubmitting(true)
     setError('')
     try {
-      await login(username, password)
-    } catch (err) {
-      // ユーザー存在の有無を露出しない汎用文言。
-      const detail =
-        err instanceof ApiError && err.status === 401
-          ? 'ユーザーIDまたはパスワードが正しくありません'
-          : 'ログインに失敗しました。接続設定を確認してください'
-      setError(detail)
+      const result = await login(username, password)
+      if (!result.ok) {
+        // ユーザー存在の有無を露出しない汎用文言。
+        setError(
+          result.failure.kind === 'unauthorized'
+            ? 'ユーザーIDまたはパスワードが正しくありません'
+            : 'ログインに失敗しました。接続設定を確認してください',
+        )
+        setSubmitting(false)
+      }
+    } catch {
+      setError('ログインに失敗しました。接続設定を確認してください')
       setSubmitting(false)
     }
   }
@@ -71,7 +68,11 @@ export function LoginModal({ onClose }: LoginModalProps = {}) {
     setSubmittingPasskey(true)
     setError('')
     try {
-      await loginWithPasskey(createRealWebAuthnBrowserPort())
+      const result = await loginWithPasskey()
+      if (!result.ok) {
+        setError('Passkey ログインに失敗しました')
+        setSubmittingPasskey(false)
+      }
     } catch (err) {
       // WHY: NotAllowedError はユーザーが自発的にキャンセルした場合。
       //      DOMException は環境によって instanceof Error が false になることがあるため
