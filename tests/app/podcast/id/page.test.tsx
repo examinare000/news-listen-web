@@ -1,45 +1,63 @@
 import { describe, test, expect, beforeEach, vi } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render as rtlRender, screen, waitFor } from '@testing-library/react'
+import type { RenderOptions } from '@testing-library/react'
+import type { ReactElement } from 'react'
+import { ApiClientProvider } from '@/contexts/ApiClientProvider'
 import userEvent from '@testing-library/user-event'
 import React from 'react'
 import PodcastDetailPage from '@/app/(app)/podcast/[id]/page'
-import { AppProvider } from '@/contexts/AppContext'
-import { ApiClientProvider } from '@/contexts/ApiClientProvider'
-import { AudioPlayerProvider } from '@/contexts/AudioPlayerContext'
+import { PreferencesProvider } from '@/contexts/PreferencesProvider'
+import type { KeyValueStore } from '@/lib/platform/keyValueStore'
 import { ToastProvider } from '@/components/ui/Toast'
-import type { MockAudio } from '../../../helpers/mockAudio'
-import { setupMockAudio } from '../../../helpers/mockAudio'
 import { createGatewayDouble } from '../../../helpers/gatewayDouble'
 import type { GatewayDouble } from '../../../helpers/gatewayDouble'
+import { legacyPartialFailed } from '../../../helpers/legacyPodcast'
+
+const render = (ui: ReactElement, options?: Omit<RenderOptions, 'wrapper'>) =>
+  rtlRender(ui, { wrapper: ApiClientProvider, ...options })
+
+// 設定の保存先は、テストごとに新しい in-memory の KeyValueStore
+const memoryStore = (initial: Record<string, string> = {}): KeyValueStore => {
+  const data = new Map(Object.entries(initial))
+  return {
+    get: (key) => data.get(key) ?? null,
+    set: (key, value) => {
+      data.set(key, value)
+      return true
+    },
+    remove: (key) => {
+      data.delete(key)
+    },
+  }
+}
 
 const { playSfx, prepareSfx } = vi.hoisted(() => ({ playSfx: vi.fn(), prepareSfx: vi.fn() }))
 
-vi.mock('@/lib/sfx', () => ({ playSfx, prepareSfx }))
+vi.mock('@/contexts/SfxProvider', () => ({ useSfx: () => ({ play: playSfx, prepare: prepareSfx }) }))
 
-vi.mock('@/lib/api', () => ({
-  createApiClient: vi.fn(() => ({
-    getPodcast: vi.fn(),
-    getVocabulary: vi.fn().mockResolvedValue({ vocabulary: [], count: 0 }),
-  })),
-  ApiError: class ApiError extends Error {
-    constructor(public status: number, public detail: string) {
-      super(detail)
-    }
-  },
+const holder = vi.hoisted(() => ({ gw: undefined as GatewayDouble | undefined }))
+
+vi.mock('@/lib/api/gateway', () => ({ createGateway: () => holder.gw }))
+
+const PODCAST_PATH = '/api/backend/podcasts/p1'
+const QUIZ_PATH = '/api/backend/podcasts/p1/quiz-answers'
+const VOCABULARY_PATH = '/api/backend/vocabulary'
+
+let gw: GatewayDouble
+
+// ページは usePlayback() / usePlaybackActions() の公開面だけを使う。再生の振る舞いは PlaybackProvider.*.test.tsx が持つので、
+// ここでは「どの操作がどの引数で委譲されるか」と「保存の表示」を double で固定する。
+const double = vi.hoisted(() => ({
+  pb: {},
+  actions: {},
 }))
 
-// issue #167: オフライン保存ボタン用。既定は「未キャッシュ」に倒す。
-// WHY the mock also stubs getCachedAudioUrl/getCachedPodcast (unused by this test file's
-// assertions): AudioPlayerContext imports them from the same module, and a partial mock
-// would leave them undefined — breaking the (real, unmocked) play flow these tests exercise.
-const { isCached, downloadAudio, getCachedAudioUrl, getCachedPodcast } = vi.hoisted(() => ({
-  isCached: vi.fn().mockResolvedValue(false),
-  downloadAudio: vi.fn().mockResolvedValue(undefined),
-  getCachedAudioUrl: vi.fn().mockResolvedValue(null),
-  getCachedPodcast: vi.fn().mockResolvedValue(null),
-}))
+vi.mock('@/contexts/PlaybackProvider', () => ({ usePlayback: () => double.pb }))
+vi.mock('@/components/PlaybackToasts', () => ({ usePlaybackActions: () => double.actions }))
 
-vi.mock('@/lib/audioCache', () => ({ isCached, downloadAudio, getCachedAudioUrl, getCachedPodcast }))
+const has = vi.fn<(id: string) => Promise<boolean>>()
+const save = vi.fn<(id: string) => Promise<unknown>>()
+const startEpisode = vi.fn()
 
 const SAMPLE_PODCAST = {
   id: 'p1',
@@ -55,31 +73,27 @@ const SAMPLE_PODCAST = {
   playback_position_seconds: 0,
 }
 
-let mockAudio: MockAudio
-let gateway: GatewayDouble
-
 beforeEach(() => {
+  gw = createGatewayDouble()
+  holder.gw = gw
+  gw.respond('GET', VOCABULARY_PATH, { ok: true, value: { vocabulary: [], count: 0 } })
   vi.clearAllMocks()
-  // WHY reset here (not rely on vi.clearAllMocks): clearAllMocks wipes call history but
-  // keeps whatever resolved value a previous test's mockResolvedValue() left behind.
-  isCached.mockResolvedValue(false)
-  downloadAudio.mockResolvedValue(undefined)
   localStorage.clear()
-  mockAudio = setupMockAudio()
-  gateway = createGatewayDouble()
+  // 既定は「未保存」に倒す。
+  has.mockResolvedValue(false)
+  save.mockResolvedValue({ ok: true, value: undefined })
+  startEpisode.mockResolvedValue({ ok: true })
+  double.pb = { offline: { has, save } }
+  double.actions = { startEpisode }
 })
 
 function renderDetailPage(params = { id: 'p1' }) {
   return render(
-    <AppProvider>
+    <PreferencesProvider store={memoryStore()}>
       <ToastProvider>
-        <ApiClientProvider gateway={gateway}>
-          <AudioPlayerProvider>
-            <PodcastDetailPage params={Promise.resolve(params)} />
-          </AudioPlayerProvider>
-        </ApiClientProvider>
+        <PodcastDetailPage params={Promise.resolve(params)} />
       </ToastProvider>
-    </AppProvider>
+    </PreferencesProvider>
   )
 }
 
@@ -88,11 +102,7 @@ function renderDetailPage(params = { id: 'p1' }) {
 // ==========================================================
 describe('PodcastDetailPage — normal', () => {
   test('Displays full japanese_intro_text (not truncated)', async () => {
-    const { createApiClient } = await import('@/lib/api')
-    vi.mocked(createApiClient).mockReturnValue({
-      getVocabulary: vi.fn().mockResolvedValue({ vocabulary: [], count: 0 }),
-      getPodcast: vi.fn().mockResolvedValue(SAMPLE_PODCAST),
-    } as unknown as ReturnType<typeof createApiClient>)
+    gw.respond('GET', PODCAST_PATH, { ok: true, value: SAMPLE_PODCAST })
 
     renderDetailPage()
 
@@ -103,11 +113,7 @@ describe('PodcastDetailPage — normal', () => {
   })
 
   test('Displays difficulty badge', async () => {
-    const { createApiClient } = await import('@/lib/api')
-    vi.mocked(createApiClient).mockReturnValue({
-      getVocabulary: vi.fn().mockResolvedValue({ vocabulary: [], count: 0 }),
-      getPodcast: vi.fn().mockResolvedValue(SAMPLE_PODCAST),
-    } as unknown as ReturnType<typeof createApiClient>)
+    gw.respond('GET', PODCAST_PATH, { ok: true, value: SAMPLE_PODCAST })
 
     renderDetailPage()
 
@@ -117,11 +123,7 @@ describe('PodcastDetailPage — normal', () => {
   })
 
   test('Displays formatted duration', async () => {
-    const { createApiClient } = await import('@/lib/api')
-    vi.mocked(createApiClient).mockReturnValue({
-      getVocabulary: vi.fn().mockResolvedValue({ vocabulary: [], count: 0 }),
-      getPodcast: vi.fn().mockResolvedValue(SAMPLE_PODCAST),
-    } as unknown as ReturnType<typeof createApiClient>)
+    gw.respond('GET', PODCAST_PATH, { ok: true, value: SAMPLE_PODCAST })
 
     renderDetailPage()
 
@@ -132,11 +134,7 @@ describe('PodcastDetailPage — normal', () => {
   })
 
   test('Does not expose raw article IDs to the reader', async () => {
-    const { createApiClient } = await import('@/lib/api')
-    vi.mocked(createApiClient).mockReturnValue({
-      getVocabulary: vi.fn().mockResolvedValue({ vocabulary: [], count: 0 }),
-      getPodcast: vi.fn().mockResolvedValue(SAMPLE_PODCAST),
-    } as unknown as ReturnType<typeof createApiClient>)
+    gw.respond('GET', PODCAST_PATH, { ok: true, value: SAMPLE_PODCAST })
 
     renderDetailPage()
 
@@ -145,11 +143,7 @@ describe('PodcastDetailPage — normal', () => {
   })
 
   test('Has a back link to the podcast list (/podcast)', async () => {
-    const { createApiClient } = await import('@/lib/api')
-    vi.mocked(createApiClient).mockReturnValue({
-      getVocabulary: vi.fn().mockResolvedValue({ vocabulary: [], count: 0 }),
-      getPodcast: vi.fn().mockResolvedValue(SAMPLE_PODCAST),
-    } as unknown as ReturnType<typeof createApiClient>)
+    gw.respond('GET', PODCAST_PATH, { ok: true, value: SAMPLE_PODCAST })
 
     renderDetailPage()
 
@@ -159,11 +153,7 @@ describe('PodcastDetailPage — normal', () => {
   })
 
   test('Has a play button', async () => {
-    const { createApiClient } = await import('@/lib/api')
-    vi.mocked(createApiClient).mockReturnValue({
-      getVocabulary: vi.fn().mockResolvedValue({ vocabulary: [], count: 0 }),
-      getPodcast: vi.fn().mockResolvedValue(SAMPLE_PODCAST),
-    } as unknown as ReturnType<typeof createApiClient>)
+    gw.respond('GET', PODCAST_PATH, { ok: true, value: SAMPLE_PODCAST })
 
     renderDetailPage()
 
@@ -174,58 +164,21 @@ describe('PodcastDetailPage — normal', () => {
 })
 
 // ==========================================================
-// Podcast 詳細 — 再生フロー (spec §9 L151 / §10.3 L209)
+// Podcast 詳細 — 再生（取り直し・位置の復元は usePlaybackActions().startEpisode と Coordinator の責務）
 // ==========================================================
-describe('PodcastDetailPage — play flow', () => {
-  test('handlePlay re-fetches fresh podcast via gateway GET podcasts/{id} (spec §9 L151: signed-URL must not be reused)', async () => {
-    const { createApiClient } = await import('@/lib/api')
-    vi.mocked(createApiClient).mockReturnValue({
-      getPodcast: vi.fn().mockResolvedValue(SAMPLE_PODCAST),
-      getVocabulary: vi.fn().mockResolvedValue({ vocabulary: [], count: 0 }),
-    } as unknown as ReturnType<typeof createApiClient>)
-    gateway.respond('GET', `/api/backend/podcasts/${SAMPLE_PODCAST.id}`, { ok: true, value: SAMPLE_PODCAST })
+describe('PodcastDetailPage — play', () => {
+  test('再生ボタンは usePlaybackActions().startEpisode(id) を呼ぶ (verifies: CI-P4-31)', async () => {
+    gw.respond('GET', PODCAST_PATH, { ok: true, value: SAMPLE_PODCAST })
 
     renderDetailPage()
-
-    // Wait for initial page load (page 自身の getPodcast() 呼出)
-    await waitFor(() => {
-      expect(screen.getByRole('button', { name: /再生|play/i })).toBeInTheDocument()
-    })
-
-    // Click play — AudioPlayerContext が gateway 経由で署名付き URL を取り直す
-    await userEvent.click(screen.getByRole('button', { name: /再生|play/i }))
-
-    await waitFor(() => {
-      expect(gateway.calls).toContainEqual({
-        method: 'GET',
-        path: `/api/backend/podcasts/${SAMPLE_PODCAST.id}`,
-        body: undefined,
-      })
-    })
-  })
-
-  test('handlePlay restores saved playback position from localStorage (spec §10.3 L201)', async () => {
-    localStorage.setItem('podcast_position:p1', JSON.stringify(90))
-
-    const { createApiClient } = await import('@/lib/api')
-    vi.mocked(createApiClient).mockReturnValue({
-      getVocabulary: vi.fn().mockResolvedValue({ vocabulary: [], count: 0 }),
-      getPodcast: vi.fn().mockResolvedValue(SAMPLE_PODCAST),
-    } as unknown as ReturnType<typeof createApiClient>)
-    gateway.respond('GET', `/api/backend/podcasts/${SAMPLE_PODCAST.id}`, { ok: true, value: SAMPLE_PODCAST })
-
-    renderDetailPage()
-
     await waitFor(() => {
       expect(screen.getByRole('button', { name: /再生|play/i })).toBeInTheDocument()
     })
 
     await userEvent.click(screen.getByRole('button', { name: /再生|play/i }))
 
-    // Audio currentTime should reflect saved position 90, not 0
-    await waitFor(() => {
-      expect(mockAudio.currentTime).toBe(90)
-    })
+    expect(startEpisode).toHaveBeenCalledTimes(1)
+    expect(startEpisode).toHaveBeenCalledWith('p1')
   })
 })
 
@@ -234,17 +187,13 @@ describe('PodcastDetailPage — play flow', () => {
 // ==========================================================
 describe('PodcastDetailPage — transcript', () => {
   test('Given segments, displays each speaker label and text', async () => {
-    const { createApiClient } = await import('@/lib/api')
-    vi.mocked(createApiClient).mockReturnValue({
-      getVocabulary: vi.fn().mockResolvedValue({ vocabulary: [], count: 0 }),
-      getPodcast: vi.fn().mockResolvedValue({
-        ...SAMPLE_PODCAST,
-        segments: [
-          { speaker: 'A', text: 'Good morning, everyone.' },
-          { speaker: 'B', text: 'Thanks for joining us today.' },
-        ],
-      }),
-    } as unknown as ReturnType<typeof createApiClient>)
+    gw.respond('GET', PODCAST_PATH, { ok: true, value: {
+      ...SAMPLE_PODCAST,
+      segments: [
+        { speaker: 'A', text: 'Good morning, everyone.' },
+        { speaker: 'B', text: 'Thanks for joining us today.' },
+      ],
+    } })
 
     renderDetailPage()
 
@@ -258,11 +207,7 @@ describe('PodcastDetailPage — transcript', () => {
   })
 
   test('Given segments is null, shows fallback message without crashing and keeps existing content', async () => {
-    const { createApiClient } = await import('@/lib/api')
-    vi.mocked(createApiClient).mockReturnValue({
-      getVocabulary: vi.fn().mockResolvedValue({ vocabulary: [], count: 0 }),
-      getPodcast: vi.fn().mockResolvedValue({ ...SAMPLE_PODCAST, segments: null }),
-    } as unknown as ReturnType<typeof createApiClient>)
+    gw.respond('GET', PODCAST_PATH, { ok: true, value: { ...SAMPLE_PODCAST, segments: null } })
 
     renderDetailPage()
 
@@ -275,12 +220,8 @@ describe('PodcastDetailPage — transcript', () => {
   })
 
   test('Given segments field is entirely missing (legacy episode), shows fallback without crashing', async () => {
-    const { createApiClient } = await import('@/lib/api')
     // segments フィールド自体が欠落した旧データを模擬
-    vi.mocked(createApiClient).mockReturnValue({
-      getVocabulary: vi.fn().mockResolvedValue({ vocabulary: [], count: 0 }),
-      getPodcast: vi.fn().mockResolvedValue({ ...SAMPLE_PODCAST }),
-    } as unknown as ReturnType<typeof createApiClient>)
+    gw.respond('GET', PODCAST_PATH, { ok: true, value: { ...SAMPLE_PODCAST } })
 
     renderDetailPage()
 
@@ -295,47 +236,45 @@ describe('PodcastDetailPage — transcript', () => {
 // ==========================================================
 describe('PodcastDetailPage — vocabulary glossary', () => {
   test('registers a glossary term with podcast_id + term and changes to the subdued registered state', async () => {
-    const saveVocabulary = vi.fn().mockResolvedValue({
-      vocabulary_id: 'p1__accelerate',
-      podcast_id: 'p1',
-      term: 'accelerate',
-      meaning: '加速する',
-      example: 'The car began to accelerate quickly.',
-      registered_at: '2026-07-29T00:00:00Z',
+    gw.respond('POST', VOCABULARY_PATH, {
+      ok: true,
+      value: {
+        vocabulary_id: 'p1__accelerate',
+        podcast_id: 'p1',
+        term: 'accelerate',
+        meaning: '加速する',
+        example: 'The car began to accelerate quickly.',
+        registered_at: '2026-07-29T00:00:00Z',
+      },
     })
-    const { createApiClient } = await import('@/lib/api')
-    vi.mocked(createApiClient).mockReturnValue({
-      getVocabulary: vi.fn().mockResolvedValue({ vocabulary: [], count: 0 }),
-      getPodcast: vi.fn().mockResolvedValue({
-        ...SAMPLE_PODCAST,
-        vocabulary: [
-          { term: 'accelerate', meaning_ja: '加速する', example: 'The car began to accelerate quickly.' },
-        ],
-      }),
-      saveVocabulary,
-    } as unknown as ReturnType<typeof createApiClient>)
+    gw.respond('GET', PODCAST_PATH, { ok: true, value: {
+      ...SAMPLE_PODCAST,
+      vocabulary: [
+        { term: 'accelerate', meaning_ja: '加速する', example: 'The car began to accelerate quickly.' },
+      ],
+    } })
 
     renderDetailPage()
     await userEvent.click(await screen.findByRole('button', { name: 'accelerate を習得' }))
 
-    expect(saveVocabulary).toHaveBeenCalledWith('p1', 'accelerate')
+    expect(gw.calls).toContainEqual({
+      method: 'POST',
+      path: VOCABULARY_PATH,
+      body: { podcast_id: 'p1', term: 'accelerate' },
+    })
     const registered = await screen.findByText('登録済み')
     expect(registered).toHaveClass('vocabulary-registered')
     expect(screen.queryByRole('button', { name: 'accelerate を習得' })).not.toBeInTheDocument()
   })
 
   test('Given vocabulary entries, displays term / meaning_ja / example for each entry', async () => {
-    const { createApiClient } = await import('@/lib/api')
-    vi.mocked(createApiClient).mockReturnValue({
-      getVocabulary: vi.fn().mockResolvedValue({ vocabulary: [], count: 0 }),
-      getPodcast: vi.fn().mockResolvedValue({
-        ...SAMPLE_PODCAST,
-        vocabulary: [
-          { term: 'accelerate', meaning_ja: '加速する', example: 'The car began to accelerate quickly.' },
-          { term: 'quarter', meaning_ja: '四半期', example: 'Profits rose in the third quarter.' },
-        ],
-      }),
-    } as unknown as ReturnType<typeof createApiClient>)
+    gw.respond('GET', PODCAST_PATH, { ok: true, value: {
+      ...SAMPLE_PODCAST,
+      vocabulary: [
+        { term: 'accelerate', meaning_ja: '加速する', example: 'The car began to accelerate quickly.' },
+        { term: 'quarter', meaning_ja: '四半期', example: 'Profits rose in the third quarter.' },
+      ],
+    } })
 
     renderDetailPage()
 
@@ -350,11 +289,7 @@ describe('PodcastDetailPage — vocabulary glossary', () => {
   })
 
   test('Given vocabulary is null (legacy episode), hides the section and keeps existing content', async () => {
-    const { createApiClient } = await import('@/lib/api')
-    vi.mocked(createApiClient).mockReturnValue({
-      getVocabulary: vi.fn().mockResolvedValue({ vocabulary: [], count: 0 }),
-      getPodcast: vi.fn().mockResolvedValue({ ...SAMPLE_PODCAST, vocabulary: null }),
-    } as unknown as ReturnType<typeof createApiClient>)
+    gw.respond('GET', PODCAST_PATH, { ok: true, value: { ...SAMPLE_PODCAST, vocabulary: null } })
 
     renderDetailPage()
 
@@ -366,11 +301,7 @@ describe('PodcastDetailPage — vocabulary glossary', () => {
   })
 
   test('Given vocabulary field is entirely missing (legacy episode), hides the section without crashing', async () => {
-    const { createApiClient } = await import('@/lib/api')
-    vi.mocked(createApiClient).mockReturnValue({
-      getVocabulary: vi.fn().mockResolvedValue({ vocabulary: [], count: 0 }),
-      getPodcast: vi.fn().mockResolvedValue({ ...SAMPLE_PODCAST }),
-    } as unknown as ReturnType<typeof createApiClient>)
+    gw.respond('GET', PODCAST_PATH, { ok: true, value: { ...SAMPLE_PODCAST } })
 
     renderDetailPage()
 
@@ -381,11 +312,7 @@ describe('PodcastDetailPage — vocabulary glossary', () => {
   })
 
   test('Given vocabulary is an empty array, hides the section', async () => {
-    const { createApiClient } = await import('@/lib/api')
-    vi.mocked(createApiClient).mockReturnValue({
-      getVocabulary: vi.fn().mockResolvedValue({ vocabulary: [], count: 0 }),
-      getPodcast: vi.fn().mockResolvedValue({ ...SAMPLE_PODCAST, vocabulary: [] }),
-    } as unknown as ReturnType<typeof createApiClient>)
+    gw.respond('GET', PODCAST_PATH, { ok: true, value: { ...SAMPLE_PODCAST, vocabulary: [] } })
 
     renderDetailPage()
 
@@ -396,17 +323,13 @@ describe('PodcastDetailPage — vocabulary glossary', () => {
   })
 
   test('Given a vocabulary term appears in the transcript, highlights it with a <mark>', async () => {
-    const { createApiClient } = await import('@/lib/api')
-    vi.mocked(createApiClient).mockReturnValue({
-      getVocabulary: vi.fn().mockResolvedValue({ vocabulary: [], count: 0 }),
-      getPodcast: vi.fn().mockResolvedValue({
-        ...SAMPLE_PODCAST,
-        segments: [{ speaker: 'A', text: 'The economy will accelerate next quarter.' }],
-        vocabulary: [
-          { term: 'accelerate', meaning_ja: '加速する', example: 'Sales accelerated fast.' },
-        ],
-      }),
-    } as unknown as ReturnType<typeof createApiClient>)
+    gw.respond('GET', PODCAST_PATH, { ok: true, value: {
+      ...SAMPLE_PODCAST,
+      segments: [{ speaker: 'A', text: 'The economy will accelerate next quarter.' }],
+      vocabulary: [
+        { term: 'accelerate', meaning_ja: '加速する', example: 'Sales accelerated fast.' },
+      ],
+    } })
 
     renderDetailPage()
 
@@ -454,12 +377,7 @@ describe('PodcastDetailPage — comprehension quiz (ADR-070)', () => {
   }
 
   test('Given quiz questions, displays each question and its options', async () => {
-    const { createApiClient } = await import('@/lib/api')
-    vi.mocked(createApiClient).mockReturnValue({
-      getVocabulary: vi.fn().mockResolvedValue({ vocabulary: [], count: 0 }),
-      getPodcast: vi.fn().mockResolvedValue({ ...SAMPLE_PODCAST, quiz: SAMPLE_QUIZ }),
-      submitQuizAnswers: vi.fn(),
-    } as unknown as ReturnType<typeof createApiClient>)
+    gw.respond('GET', PODCAST_PATH, { ok: true, value: { ...SAMPLE_PODCAST, quiz: SAMPLE_QUIZ } })
 
     renderDetailPage()
 
@@ -477,11 +395,7 @@ describe('PodcastDetailPage — comprehension quiz (ADR-070)', () => {
   })
 
   test('Given quiz is null (legacy episode), hides the section and keeps existing content', async () => {
-    const { createApiClient } = await import('@/lib/api')
-    vi.mocked(createApiClient).mockReturnValue({
-      getVocabulary: vi.fn().mockResolvedValue({ vocabulary: [], count: 0 }),
-      getPodcast: vi.fn().mockResolvedValue({ ...SAMPLE_PODCAST, quiz: null }),
-    } as unknown as ReturnType<typeof createApiClient>)
+    gw.respond('GET', PODCAST_PATH, { ok: true, value: { ...SAMPLE_PODCAST, quiz: null } })
 
     renderDetailPage()
 
@@ -492,11 +406,7 @@ describe('PodcastDetailPage — comprehension quiz (ADR-070)', () => {
   })
 
   test('Given quiz field is entirely missing (legacy episode), hides the section without crashing', async () => {
-    const { createApiClient } = await import('@/lib/api')
-    vi.mocked(createApiClient).mockReturnValue({
-      getVocabulary: vi.fn().mockResolvedValue({ vocabulary: [], count: 0 }),
-      getPodcast: vi.fn().mockResolvedValue({ ...SAMPLE_PODCAST }),
-    } as unknown as ReturnType<typeof createApiClient>)
+    gw.respond('GET', PODCAST_PATH, { ok: true, value: { ...SAMPLE_PODCAST } })
 
     renderDetailPage()
 
@@ -507,11 +417,7 @@ describe('PodcastDetailPage — comprehension quiz (ADR-070)', () => {
   })
 
   test('Given quiz is an empty array, hides the section', async () => {
-    const { createApiClient } = await import('@/lib/api')
-    vi.mocked(createApiClient).mockReturnValue({
-      getVocabulary: vi.fn().mockResolvedValue({ vocabulary: [], count: 0 }),
-      getPodcast: vi.fn().mockResolvedValue({ ...SAMPLE_PODCAST, quiz: [] }),
-    } as unknown as ReturnType<typeof createApiClient>)
+    gw.respond('GET', PODCAST_PATH, { ok: true, value: { ...SAMPLE_PODCAST, quiz: [] } })
 
     renderDetailPage()
 
@@ -522,12 +428,7 @@ describe('PodcastDetailPage — comprehension quiz (ADR-070)', () => {
   })
 
   test('Submit button is disabled until every question has a selected answer', async () => {
-    const { createApiClient } = await import('@/lib/api')
-    vi.mocked(createApiClient).mockReturnValue({
-      getVocabulary: vi.fn().mockResolvedValue({ vocabulary: [], count: 0 }),
-      getPodcast: vi.fn().mockResolvedValue({ ...SAMPLE_PODCAST, quiz: SAMPLE_QUIZ }),
-      submitQuizAnswers: vi.fn(),
-    } as unknown as ReturnType<typeof createApiClient>)
+    gw.respond('GET', PODCAST_PATH, { ok: true, value: { ...SAMPLE_PODCAST, quiz: SAMPLE_QUIZ } })
 
     renderDetailPage()
     await waitFor(() => screen.getByRole('heading', { name: /理解度チェック/ }))
@@ -545,13 +446,8 @@ describe('PodcastDetailPage — comprehension quiz (ADR-070)', () => {
   })
 
   test('Submitting sends the selected answer indices in question order', async () => {
-    const submitQuizAnswers = vi.fn().mockResolvedValue(SAMPLE_GRADE_RESULT)
-    const { createApiClient } = await import('@/lib/api')
-    vi.mocked(createApiClient).mockReturnValue({
-      getVocabulary: vi.fn().mockResolvedValue({ vocabulary: [], count: 0 }),
-      getPodcast: vi.fn().mockResolvedValue({ ...SAMPLE_PODCAST, quiz: SAMPLE_QUIZ }),
-      submitQuizAnswers,
-    } as unknown as ReturnType<typeof createApiClient>)
+    gw.respond('POST', QUIZ_PATH, { ok: true, value: SAMPLE_GRADE_RESULT })
+    gw.respond('GET', PODCAST_PATH, { ok: true, value: { ...SAMPLE_PODCAST, quiz: SAMPLE_QUIZ } })
 
     renderDetailPage()
     await waitFor(() => screen.getByRole('heading', { name: /理解度チェック/ }))
@@ -564,18 +460,13 @@ describe('PodcastDetailPage — comprehension quiz (ADR-070)', () => {
 
     expect(prepareSfx).toHaveBeenCalled()
     await waitFor(() => {
-      expect(submitQuizAnswers).toHaveBeenCalledWith('p1', [1, 0])
+      expect(gw.calls).toContainEqual({ method: 'POST', path: QUIZ_PATH, body: { answers: [1, 0] } })
     })
   })
 
   test('Shows the score and per-question correct/incorrect feedback from the graded response', async () => {
-    const submitQuizAnswers = vi.fn().mockResolvedValue(SAMPLE_GRADE_RESULT)
-    const { createApiClient } = await import('@/lib/api')
-    vi.mocked(createApiClient).mockReturnValue({
-      getVocabulary: vi.fn().mockResolvedValue({ vocabulary: [], count: 0 }),
-      getPodcast: vi.fn().mockResolvedValue({ ...SAMPLE_PODCAST, quiz: SAMPLE_QUIZ }),
-      submitQuizAnswers,
-    } as unknown as ReturnType<typeof createApiClient>)
+    gw.respond('POST', QUIZ_PATH, { ok: true, value: SAMPLE_GRADE_RESULT })
+    gw.respond('GET', PODCAST_PATH, { ok: true, value: { ...SAMPLE_PODCAST, quiz: SAMPLE_QUIZ } })
 
     renderDetailPage()
     await waitFor(() => screen.getByRole('heading', { name: /理解度チェック/ }))
@@ -607,12 +498,8 @@ describe('PodcastDetailPage — comprehension quiz (ADR-070)', () => {
         { question_index: 1, selected_index: 1, correct_index: 1, is_correct: true },
       ],
     }
-    const { createApiClient } = await import('@/lib/api')
-    vi.mocked(createApiClient).mockReturnValue({
-      getVocabulary: vi.fn().mockResolvedValue({ vocabulary: [], count: 0 }),
-      getPodcast: vi.fn().mockResolvedValue({ ...SAMPLE_PODCAST, quiz: SAMPLE_QUIZ }),
-      submitQuizAnswers: vi.fn().mockResolvedValue(perfectResult),
-    } as unknown as ReturnType<typeof createApiClient>)
+    gw.respond('GET', PODCAST_PATH, { ok: true, value: { ...SAMPLE_PODCAST, quiz: SAMPLE_QUIZ } })
+    gw.respond('POST', QUIZ_PATH, { ok: true, value: perfectResult })
 
     const { container } = renderDetailPage()
     await waitFor(() => screen.getByRole('heading', { name: /理解度チェック/ }))
@@ -631,13 +518,8 @@ describe('PodcastDetailPage — comprehension quiz (ADR-070)', () => {
   })
 
   test('Given the submission fails, shows an error message and keeps the quiz retryable', async () => {
-    const submitQuizAnswers = vi.fn().mockRejectedValue(new Error('network error'))
-    const { createApiClient } = await import('@/lib/api')
-    vi.mocked(createApiClient).mockReturnValue({
-      getVocabulary: vi.fn().mockResolvedValue({ vocabulary: [], count: 0 }),
-      getPodcast: vi.fn().mockResolvedValue({ ...SAMPLE_PODCAST, quiz: SAMPLE_QUIZ }),
-      submitQuizAnswers,
-    } as unknown as ReturnType<typeof createApiClient>)
+    gw.respond('POST', QUIZ_PATH, { ok: false, failure: { kind: 'network' } })
+    gw.respond('GET', PODCAST_PATH, { ok: true, value: { ...SAMPLE_PODCAST, quiz: SAMPLE_QUIZ } })
 
     renderDetailPage()
     await waitFor(() => screen.getByRole('heading', { name: /理解度チェック/ }))
@@ -661,11 +543,7 @@ describe('PodcastDetailPage — comprehension quiz (ADR-070)', () => {
 // ==========================================================
 describe('PodcastDetailPage — 404', () => {
   test('Given 404, shows "エピソードが見つかりません" and link to list', async () => {
-    const { createApiClient, ApiError } = await import('@/lib/api')
-    vi.mocked(createApiClient).mockReturnValue({
-      getVocabulary: vi.fn().mockResolvedValue({ vocabulary: [], count: 0 }),
-      getPodcast: vi.fn().mockRejectedValue(new ApiError(404, 'Podcast not found')),
-    } as unknown as ReturnType<typeof createApiClient>)
+    gw.respond('GET', '/api/backend/podcasts/missing', { ok: false, failure: { kind: 'not_found' } })
 
     renderDetailPage({ id: 'missing' })
 
@@ -682,63 +560,55 @@ describe('PodcastDetailPage — 404', () => {
 // Podcast 詳細 — オフライン保存（issue #167）
 // ==========================================================
 describe('PodcastDetailPage — offline download (issue #167)', () => {
-  test('shows an オフライン保存 button once the episode is loaded (not yet cached)', async () => {
-    const { createApiClient } = await import('@/lib/api')
-    vi.mocked(createApiClient).mockReturnValue({
-      getVocabulary: vi.fn().mockResolvedValue({ vocabulary: [], count: 0 }),
-      getPodcast: vi.fn().mockResolvedValue(SAMPLE_PODCAST),
-    } as unknown as ReturnType<typeof createApiClient>)
+  function loadSample() {
+    gw.respond('GET', PODCAST_PATH, { ok: true, value: SAMPLE_PODCAST })
+  }
+
+  test('shows an オフライン保存 button once the episode is loaded (not yet saved)', async () => {
+    loadSample()
 
     renderDetailPage()
 
     await waitFor(() => {
       expect(screen.getByRole('button', { name: 'オフライン保存' })).toBeInTheDocument()
     })
+    // offline.has は podcast 確定後の passive effect で呼ばれるため、ボタンの出現より遅れうる
+    await waitFor(() => expect(has).toHaveBeenCalledWith('p1'))
   })
 
-  test('clicking it downloads the audio and switches to a "保存済み" state', async () => {
-    const { createApiClient } = await import('@/lib/api')
-    vi.mocked(createApiClient).mockReturnValue({
-      getVocabulary: vi.fn().mockResolvedValue({ vocabulary: [], count: 0 }),
-      getPodcast: vi.fn().mockResolvedValue(SAMPLE_PODCAST),
-    } as unknown as ReturnType<typeof createApiClient>)
-
+  test('保存に成功すると offline.save(id) を呼び、「保存済み」に切り替える (verifies: CI-P4-31)', async () => {
+    loadSample()
     renderDetailPage()
     await waitFor(() => screen.getByRole('button', { name: 'オフライン保存' }))
 
     await userEvent.click(screen.getByRole('button', { name: 'オフライン保存' }))
 
-    expect(downloadAudio).toHaveBeenCalledWith('p1', expect.any(Function))
+    expect(save).toHaveBeenCalledTimes(1)
+    expect(save).toHaveBeenCalledWith('p1')
     await waitFor(() => {
       expect(screen.getByText('保存済み')).toBeInTheDocument()
       expect(screen.queryByRole('button', { name: 'オフライン保存' })).not.toBeInTheDocument()
     })
   })
 
-  test('shows "保存済み" immediately when the episode is already cached (no re-download)', async () => {
-    isCached.mockResolvedValue(true)
-    const { createApiClient } = await import('@/lib/api')
-    vi.mocked(createApiClient).mockReturnValue({
-      getVocabulary: vi.fn().mockResolvedValue({ vocabulary: [], count: 0 }),
-      getPodcast: vi.fn().mockResolvedValue(SAMPLE_PODCAST),
-    } as unknown as ReturnType<typeof createApiClient>)
+  test('offline.has が true なら最初から「保存済み」で、再保存しない (verifies: CI-P4-31)', async () => {
+    has.mockResolvedValue(true)
+    loadSample()
 
     renderDetailPage()
 
     await waitFor(() => {
       expect(screen.getByText('保存済み')).toBeInTheDocument()
     })
-    expect(downloadAudio).not.toHaveBeenCalled()
+    expect(save).not.toHaveBeenCalled()
   })
 
-  test('given the download fails, shows an error toast and keeps the button retryable', async () => {
-    downloadAudio.mockRejectedValueOnce(new Error('network error'))
-    const { createApiClient } = await import('@/lib/api')
-    vi.mocked(createApiClient).mockReturnValue({
-      getVocabulary: vi.fn().mockResolvedValue({ vocabulary: [], count: 0 }),
-      getPodcast: vi.fn().mockResolvedValue(SAMPLE_PODCAST),
-    } as unknown as ReturnType<typeof createApiClient>)
-
+  test.each([
+    ['{ ok: false } を返す', () => save.mockResolvedValue({ ok: false, failure: { kind: 'storage_full' } })],
+    ['reject する', () => save.mockRejectedValue(new Error('network error'))],
+  ])('保存が %s と、エラー toast を出し、再試行できるまま (verifies: CI-P4-31)', async (_name, arrange) => {
+    arrange()
+    loadSample()
     renderDetailPage()
     await waitFor(() => screen.getByRole('button', { name: 'オフライン保存' }))
 
@@ -748,7 +618,19 @@ describe('PodcastDetailPage — offline download (issue #167)', () => {
       expect(screen.getByRole('alert')).toHaveTextContent(/オフライン保存に失敗しました/)
     })
     // 失敗時は保存済みにならず、再試行できる
+    expect(screen.queryByText('保存済み')).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'オフライン保存' })).toBeInTheDocument()
+  })
+
+  test('offline.has が reject しても、保存ボタンは表示され続ける (verifies: CI-P4-31)', async () => {
+    has.mockRejectedValue(new Error('cache open failed'))
+    loadSample()
+
+    renderDetailPage()
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'オフライン保存' })).toBeInTheDocument()
+    })
   })
 })
 
@@ -777,16 +659,11 @@ describe('PodcastDetailPage — attribution', () => {
   }
 
   function mockPodcast(podcast: unknown) {
-    return import('@/lib/api').then(({ createApiClient }) => {
-      vi.mocked(createApiClient).mockReturnValue({
-        getVocabulary: vi.fn().mockResolvedValue({ vocabulary: [], count: 0 }),
-        getPodcast: vi.fn().mockResolvedValue(podcast),
-      } as unknown as ReturnType<typeof createApiClient>)
-    })
+    gw.respond('GET', PODCAST_PATH, { ok: true, value: podcast })
   }
 
   test('Shows source name and original article link for each source', async () => {
-    await mockPodcast(withSources)
+    mockPodcast(withSources)
 
     renderDetailPage()
 
@@ -800,7 +677,7 @@ describe('PodcastDetailPage — attribution', () => {
   })
 
   test('Shows CC BY-SA 4.0 license notice when source_kind is featured', async () => {
-    await mockPodcast({ ...withSources, source_kind: 'featured' })
+    mockPodcast({ ...withSources, source_kind: 'featured' })
 
     renderDetailPage()
 
@@ -822,7 +699,7 @@ describe('PodcastDetailPage — attribution', () => {
     async (_label, sourceKind) => {
       const podcast =
         sourceKind === undefined ? withSources : { ...withSources, source_kind: sourceKind }
-      await mockPodcast(podcast)
+      mockPodcast(podcast)
 
       renderDetailPage()
 
@@ -834,7 +711,7 @@ describe('PodcastDetailPage — attribution', () => {
   )
 
   test('Does not render raw article IDs', async () => {
-    await mockPodcast(withSources)
+    mockPodcast(withSources)
 
     renderDetailPage()
 
@@ -843,12 +720,80 @@ describe('PodcastDetailPage — attribution', () => {
   })
 
   test('Omits the attribution block when the podcast has no sources', async () => {
-    await mockPodcast({ ...SAMPLE_PODCAST, source_articles: null })
+    mockPodcast({ ...SAMPLE_PODCAST, source_articles: null })
 
     renderDetailPage()
 
     await waitFor(() => screen.getByText(/これは日本語のイントロ全文です/))
     expect(screen.queryByText('出典')).not.toBeInTheDocument()
     expect(screen.queryByText(/CC BY-SA 4\.0/)).not.toBeInTheDocument()
+  })
+})
+
+// ==========================================================
+// Podcast 詳細 — Episode 種別の描き分け（verifies: web-contract-14; web-test-15）
+// 再生ボタン・オフライン保存は PlayableEpisode のときだけ。Failed は同じ位置に失敗の理由の文言を描く。
+// 導入文・文字起こし・語彙・クイズ・出典は種別に関係なく、DTO に値があるかで決まる（現行のまま）。
+// ==========================================================
+describe('PodcastDetailPage — Episode kinds (web-contract-14)', () => {
+  async function loadPodcast(podcast: unknown) {
+    gw.respond('GET', PODCAST_PATH, { ok: true, value: podcast })
+    renderDetailPage()
+    await waitFor(() => screen.getByText(/これは日本語のイントロ全文です/))
+  }
+
+  const NOT_PLAYABLE: Array<[string, unknown, string | null]> = [
+    ['shared-session-08: processing', { ...SAMPLE_PODCAST, status: 'processing', audio_url: '' }, null],
+    [
+      'shared-session-08: failed（quota_exhausted）',
+      { ...SAMPLE_PODCAST, status: 'failed', error_message: 'quota_exhausted' },
+      '生成の上限に達したため、生成できませんでした',
+    ],
+    [
+      'shared-session-08: failed（自由文・generation_failed に畳む）',
+      { ...SAMPLE_PODCAST, status: 'failed', error_message: 'something went wrong' },
+      '生成に失敗しました',
+    ],
+    ['shared-session-09: partial_failed', { ...SAMPLE_PODCAST, status: legacyPartialFailed() }, '生成に失敗しました'],
+    ['shared-session-08: 矛盾 DTO（completed なのに audio_url が空）', { ...SAMPLE_PODCAST, audio_url: '' }, '生成に失敗しました'],
+    [
+      'shared-session-08: 矛盾 DTO（completed なのに error_message が識別子）',
+      { ...SAMPLE_PODCAST, error_message: 'quota_exhausted' },
+      '生成の上限に達したため、生成できませんでした',
+    ],
+  ]
+
+  test.each(NOT_PLAYABLE)('%s は再生ボタンとオフライン保存（保存済み）を描かない', async (_label, podcast) => {
+    await loadPodcast(podcast)
+
+    expect(screen.queryByRole('button', { name: '再生' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'オフライン保存' })).not.toBeInTheDocument()
+    expect(screen.queryByText('保存済み')).not.toBeInTheDocument()
+  })
+
+  test.each(NOT_PLAYABLE)('%s の失敗の文言は、Failed のときだけ podcast-failure-message に描く', async (_label, podcast, message) => {
+    await loadPodcast(podcast)
+
+    if (message === null) {
+      expect(screen.queryByTestId('podcast-failure-message')).not.toBeInTheDocument()
+    } else {
+      expect(screen.getByTestId('podcast-failure-message')).toHaveTextContent(message)
+    }
+  })
+
+  test('正方向対照: 完成した DTO は再生ボタンとオフライン保存を描き、失敗の文言は描かない', async () => {
+    await loadPodcast(SAMPLE_PODCAST)
+
+    expect(screen.getByRole('button', { name: '再生' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'オフライン保存' })).toBeInTheDocument()
+    expect(screen.queryByTestId('podcast-failure-message')).not.toBeInTheDocument()
+  })
+
+  test('導入文・難易度・長さは種別に関係なく描く（失敗のエピソードでも）', async () => {
+    await loadPodcast({ ...SAMPLE_PODCAST, status: 'failed', error_message: 'quota_exhausted' })
+
+    expect(screen.getByText(/追加のテキストも含まれています/)).toBeInTheDocument()
+    expect(screen.getByText(/IELTS 7/)).toBeInTheDocument()
+    expect(screen.getByText(/30:20/)).toBeInTheDocument()
   })
 })

@@ -6,8 +6,9 @@ import { usePathname } from 'next/navigation'
 import { ThemeToggle } from '@/components/ui/ThemeToggle'
 import { SidebarAccount } from '@/components/ui/SidebarAccount'
 import { BrandLogo } from '@/components/ui/BrandLogo'
-import { useAuth } from '@/contexts/AuthContext'
-import { useStreak } from '@/contexts/StreakContext'
+import { useAuth } from '@/contexts/AuthProvider'
+import { isAdmin } from '@/lib/account/domain/adminAccess'
+import { useStreak } from '@/contexts/StreakProvider'
 
 // アイコン SVG は docs/design/app-ui.html L1392-1418 をインライン移植
 // WHY: アイコンライブラリを導入しない方針（依存追加ゼロ）。NAV_ITEMS はデザイン正本と
@@ -116,9 +117,9 @@ const NAV_ITEMS = [
 
 export function NavigationBar() {
   const pathname = usePathname()
-  const { user } = useAuth()
+  const { view } = useAuth()
   const { streak, isPulsing } = useStreak()
-  const isAdmin = user?.role === 'admin'
+  const showAdminLinks = isAdmin(view.subject)
   const isAdminLinkActive = pathname === '/admin/featured-sites'
   const isInvitesLinkActive = pathname === '/admin/invites'
 
@@ -150,7 +151,7 @@ export function NavigationBar() {
         })}
 
         {/* admin ロールのみ管理導線を表示（権限のない項目を露出させない） */}
-        {isAdmin && (
+        {showAdminLinks && (
           <>
             <div className="sidebar-divider"></div>
             <div className="nav-section-label">管理</div>
@@ -198,9 +199,9 @@ export function NavigationBar() {
       </nav>
 
       <div className="sidebar-footer">
-        {streak && streak.current_streak_days > 0 ? (
+        {streak && streak.days > 0 ? (
           <div className="nav-streak">
-            <span className={`${isPulsing ? 'pulse' : ''}`}>{streak.current_streak_days} 日連続</span>
+            <span className={`${isPulsing ? 'pulse' : ''}`}>{streak.days} 日連続</span>
           </div>
         ) : null}
         <SidebarAccount />

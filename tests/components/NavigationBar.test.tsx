@@ -1,8 +1,8 @@
 import { describe, test, expect, vi, afterEach } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import { NavigationBar } from '@/components/NavigationBar'
-import { useAuth } from '@/contexts/AuthContext'
-import { useStreak } from '@/contexts/StreakContext'
+import { useAuth } from '@/contexts/AuthProvider'
+import { useStreak } from '@/contexts/StreakProvider'
 
 vi.mock('next/navigation', () => ({
   usePathname: vi.fn(() => '/feed'),
@@ -14,37 +14,45 @@ vi.mock('next/navigation', () => ({
 
 // WHY: vi.mock は hoist されるため、afterEach でも同じ既定値を再利用できるよう
 // vi.hoisted でファクトリ関数として定義する（テスト間の mockReturnValue 上書き漏れ対策）。
-// 戻り値の型は useAuth の実際の型（AuthContextValue）に合わせる — `as const` で
+// 戻り値の型は useAuth の実際の型（AuthProviderValue）に合わせる — `as const` で
 // リテラル型に固定すると admin ロール等への上書きが型エラーになるため避ける。
-const defaultAuthContext = vi.hoisted(
-  () => (): ReturnType<typeof import('@/contexts/AuthContext').useAuth> => ({
-    status: 'authenticated',
-    user: { username: 'test', role: 'user', display_name: 'Test User' },
+const defaultAuthProvider = vi.hoisted(
+  () => (): ReturnType<typeof import('@/contexts/AuthProvider').useAuth> => ({
+    session: { kind: 'authenticated', user: { username: 'test', role: 'user', displayName: 'Test User', userId: 'u-test' } },
+    retry: vi.fn(),
+    view: { status: 'authenticated', subject: { username: 'test', role: 'user', displayName: 'Test User' } },
     logout: vi.fn(),
     login: vi.fn(),
     register: vi.fn(),
     refreshMe: vi.fn(),
+    registerSubjectLeaveStep: vi.fn(),
+    currentUserId: () => null,
     loginWithPasskey: vi.fn(),
   })
 )
 
 // SidebarAccount は useAuth を呼ぶため、デフォルトで authenticated mock を返す
-vi.mock('@/contexts/AuthContext', () => ({
-  useAuth: vi.fn(defaultAuthContext),
+vi.mock('@/contexts/AuthProvider', () => ({
+  useAuth: vi.fn(defaultAuthProvider),
 }))
 
-vi.mock('@/contexts/StreakContext', () => ({
+// 実物の ThemeToggle が usePreferences() を呼ぶ。設定の保存は本テストの対象外なので、公開面だけを差し替える。
+vi.mock('@/contexts/PreferencesProvider', () => ({
+  usePreferences: () => ({ get: vi.fn(), set: vi.fn(), ready: true }),
+}))
+
+vi.mock('@/contexts/StreakProvider', () => ({
   useStreak: vi.fn(() => ({ streak: null, isPulsing: false, refresh: vi.fn() })),
 }))
 
 // admin ロール系テストで使う上書きヘルパー。既定値とのマージにより各テストの記述量を減らす。
 function mockAuthAs(overrides: Partial<ReturnType<typeof useAuth>>) {
-  vi.mocked(useAuth).mockReturnValue({ ...defaultAuthContext(), ...overrides })
+  vi.mocked(useAuth).mockReturnValue({ ...defaultAuthProvider(), ...overrides })
 }
 
 // admin ロール系テストが useAuth の戻り値を上書きするため、後続テストへ漏れないよう毎回既定値へ戻す
 afterEach(() => {
-  vi.mocked(useAuth).mockImplementation(defaultAuthContext)
+  vi.mocked(useAuth).mockImplementation(defaultAuthProvider)
   vi.mocked(useStreak).mockReturnValue({ streak: null, isPulsing: false, refresh: vi.fn() })
 })
 
@@ -55,9 +63,10 @@ afterEach(() => {
 describe('NavigationBar', () => {
   test('shows a compact vermilion streak only for a positive shared value', () => {
     vi.mocked(useStreak).mockReturnValue({ isPulsing: false, streak: {
-        current_streak_days: 8,
-        today_listened: false,
-        last_listened_day: '2026-07-28',
+        days: 8,
+        todayListened: false,
+        lastListenedDay: '2026-07-28',
+        justIncreased: false,
       },
       refresh: vi.fn(),
     })
@@ -69,9 +78,10 @@ describe('NavigationBar', () => {
 
   test('does not show a punitive zero or an unavailable streak', () => {
     vi.mocked(useStreak).mockReturnValue({ isPulsing: false, streak: {
-        current_streak_days: 0,
-        today_listened: false,
-        last_listened_day: '2026-07-01',
+        days: 0,
+        todayListened: false,
+        lastListenedDay: '2026-07-01',
+        justIncreased: false,
       },
       refresh: vi.fn(),
     })
@@ -235,7 +245,7 @@ describe('NavigationBar', () => {
   // 「おすすめサイト管理」ナビ項目 — admin ロールのみ表示
   // ==========================================================
   test('Given an admin user, renders the おすすめサイト管理 link pointing to /admin/featured-sites', () => {
-    mockAuthAs({ user: { username: 'admin', role: 'admin' as const, display_name: 'Admin' } })
+    mockAuthAs({ view: { status: 'authenticated', subject: { username: 'admin', role: 'admin' as const, displayName: 'Admin' } } })
 
     render(<NavigationBar />)
 
@@ -245,7 +255,7 @@ describe('NavigationBar', () => {
   })
 
   test('Given a non-admin user, does NOT render the おすすめサイト管理 link', () => {
-    mockAuthAs({ user: { username: 'test', role: 'user' as const, display_name: 'Test User' } })
+    mockAuthAs({ view: { status: 'authenticated', subject: { username: 'test', role: 'user' as const, displayName: 'Test User' } } })
 
     render(<NavigationBar />)
 
@@ -255,7 +265,7 @@ describe('NavigationBar', () => {
   })
 
   test('Given an unauthenticated user, does NOT render the おすすめサイト管理 link', () => {
-    mockAuthAs({ status: 'unauthenticated', user: null })
+    mockAuthAs({ view: { status: 'anonymous', subject: null } })
 
     render(<NavigationBar />)
 
@@ -267,7 +277,7 @@ describe('NavigationBar', () => {
   test('Given current path is /admin/featured-sites and an admin user, admin link has nav-item active class and aria-current="page"', async () => {
     const { usePathname } = await import('next/navigation')
     vi.mocked(usePathname).mockReturnValue('/admin/featured-sites')
-    mockAuthAs({ user: { username: 'admin', role: 'admin' as const, display_name: 'Admin' } })
+    mockAuthAs({ view: { status: 'authenticated', subject: { username: 'admin', role: 'admin' as const, displayName: 'Admin' } } })
 
     render(<NavigationBar />)
 
@@ -277,7 +287,7 @@ describe('NavigationBar', () => {
   })
 
   test('Given an admin user, renders sidebar-divider → 管理 label → admin link immediately after the 設定 link', () => {
-    mockAuthAs({ user: { username: 'admin', role: 'admin' as const, display_name: 'Admin' } })
+    mockAuthAs({ view: { status: 'authenticated', subject: { username: 'admin', role: 'admin' as const, displayName: 'Admin' } } })
 
     render(<NavigationBar />)
 
@@ -298,7 +308,7 @@ describe('NavigationBar', () => {
   // 「招待管理」ナビ項目 — admin ロールのみ表示（招待制新規登録・issue 相当）
   // ==========================================================
   test('Given an admin user, renders the 招待管理 link pointing to /admin/invites', () => {
-    mockAuthAs({ user: { username: 'admin', role: 'admin' as const, display_name: 'Admin' } })
+    mockAuthAs({ view: { status: 'authenticated', subject: { username: 'admin', role: 'admin' as const, displayName: 'Admin' } } })
 
     render(<NavigationBar />)
 
@@ -306,7 +316,7 @@ describe('NavigationBar', () => {
   })
 
   test('Given a non-admin user, does NOT render the 招待管理 link', () => {
-    mockAuthAs({ user: { username: 'test', role: 'user' as const, display_name: 'Test User' } })
+    mockAuthAs({ view: { status: 'authenticated', subject: { username: 'test', role: 'user' as const, displayName: 'Test User' } } })
 
     render(<NavigationBar />)
 
@@ -314,7 +324,7 @@ describe('NavigationBar', () => {
   })
 
   test('Given an admin user, 招待管理 link immediately follows the おすすめサイト管理 link', () => {
-    mockAuthAs({ user: { username: 'admin', role: 'admin' as const, display_name: 'Admin' } })
+    mockAuthAs({ view: { status: 'authenticated', subject: { username: 'admin', role: 'admin' as const, displayName: 'Admin' } } })
 
     render(<NavigationBar />)
 

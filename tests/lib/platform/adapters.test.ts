@@ -63,7 +63,7 @@ describe('CacheStore#putFromUrl（gateway と同じ写像）', () => {
     [403, { kind: 'forbidden' }],
     [404, { kind: 'not_found' }],
     [409, { kind: 'conflict' }],
-    [429, { kind: 'rate_limited', retryAfterSeconds: undefined, scope: 'unknown' }],
+    [429, { kind: 'rate_limited', retryAfterSeconds: undefined, scope: 'unknown', detail: '' }],
     [400, { kind: 'validation', detail: '' }],
     [422, { kind: 'validation', detail: '' }],
     [503, { kind: 'server', status: 503 }],
@@ -135,5 +135,30 @@ describe('createBrowserKeyValueStore', () => {
     expect(kv.get('k')).toBeNull()
     expect(kv.set('k', 'v')).toBe(false)
     expect(() => kv.remove('k')).not.toThrow()
+  })
+
+  test('keys は localStorage に保存した key を返す', () => {
+    const kv = createBrowserKeyValueStore()
+    expect(kv.keys()).toEqual([])
+    kv.set('podcast_position:p1', '1')
+    kv.set('theme', 'dark')
+    expect([...kv.keys()].sort()).toEqual(['podcast_position:p1', 'theme'])
+  })
+
+  test('localStorage へのアクセスが例外を投げると keys は空配列', () => {
+    const kv = createBrowserKeyValueStore()
+    const denied = new Proxy(
+      {},
+      {
+        get() {
+          throw new Error('denied')
+        },
+        ownKeys() {
+          throw new Error('denied')
+        },
+      },
+    )
+    vi.stubGlobal('localStorage', denied)
+    expect(kv.keys()).toEqual([])
   })
 })

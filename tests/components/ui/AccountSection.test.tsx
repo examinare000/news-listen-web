@@ -1,94 +1,54 @@
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render as rtlRender, screen, waitFor } from '@testing-library/react'
+import type { RenderOptions } from '@testing-library/react'
+import type { ReactElement } from 'react'
+import { ApiClientProvider } from '@/contexts/ApiClientProvider'
 import userEvent from '@testing-library/user-event'
 import React from 'react'
 import { AccountSection } from '@/components/ui/AccountSection'
-import { useAuth } from '@/contexts/AuthContext'
-import type { PasskeyCredential } from '@/types/index'
+import { useAuth } from '@/contexts/AuthProvider'
+import type { PasskeyCredential } from '@/lib/api/dto'
+import { createGatewayDouble } from '../../helpers/gatewayDouble'
+import type { GatewayDouble } from '../../helpers/gatewayDouble'
+
+const render = (ui: ReactElement, options?: Omit<RenderOptions, 'wrapper'>) =>
+  rtlRender(ui, { wrapper: ApiClientProvider, ...options })
 
 // vi.hoisted で mock 変数を宣言する（vi.mock のホイスティングより前に評価される）
-const {
-  mockUpdateProfile,
-  mockChangePassword,
-  mockGetPasskeyCredentials,
-  mockDeletePasskeyCredential,
-  mockGetSessions,
-  mockRevokeSession,
-  mockRevokeOtherSessions,
-  mockRegisterPasskey,
-  mockLogout,
-  mockRefreshMe,
-  mockDeleteAccount,
-  mockRouterReplace,
-} = vi.hoisted(() => ({
-  mockUpdateProfile: vi.fn(),
-  mockChangePassword: vi.fn(),
-  mockGetPasskeyCredentials: vi.fn(),
-  mockDeletePasskeyCredential: vi.fn(),
-  mockGetSessions: vi.fn(),
-  mockRevokeSession: vi.fn(),
-  mockRevokeOtherSessions: vi.fn(),
+const { mockRegisterPasskey, mockLogout, mockRefreshMe, mockRouterReplace } = vi.hoisted(() => ({
   mockRegisterPasskey: vi.fn(),
   mockLogout: vi.fn(),
   mockRefreshMe: vi.fn(),
-  mockDeleteAccount: vi.fn(),
   mockRouterReplace: vi.fn(),
 }))
 
-// AppContext mock
-vi.mock('@/contexts/AppContext', () => ({
-  useApp: vi.fn(() => ({
-    state: {
-      baseUrl: 'https://api.example.com',
-      apiKey: 'test-key',
-      isRestoring: false,
-    },
-    dispatch: vi.fn(),
-  })),
-}))
+const holder = vi.hoisted(() => ({ gw: undefined as GatewayDouble | undefined }))
+// WebAuthn の対応判定を、テストごとに切り替える（既定は対応あり）
+const webauthn = vi.hoisted(() => ({ supported: true }))
 
-vi.mock('@/lib/api', () => ({
-  createApiClient: vi.fn(() => ({
-    updateProfile: mockUpdateProfile,
-    changePassword: mockChangePassword,
-    getPasskeyCredentials: mockGetPasskeyCredentials,
-    deletePasskeyCredential: mockDeletePasskeyCredential,
-    getSessions: mockGetSessions,
-    revokeSession: mockRevokeSession,
-    revokeOtherSessions: mockRevokeOtherSessions,
-    deleteAccount: mockDeleteAccount,
-  })),
-  ApiError: class ApiError extends Error {
-    constructor(
-      public status: number,
-      public detail: string,
-    ) {
-      super(detail)
-      this.name = 'ApiError'
-    }
-  },
-}))
+vi.mock('@/lib/api/gateway', () => ({ createGateway: () => holder.gw }))
 
 // passkey.ts の registerPasskey をモック（browser port を使うため）
-vi.mock('@/lib/passkey', () => ({
+vi.mock('@/lib/account/application/passkey', () => ({
   registerPasskey: mockRegisterPasskey,
   loginWithPasskey: vi.fn(),
 }))
 
 // createRealWebAuthnBrowserPort はテスト不要なのでフェイクに差し替え
-vi.mock('@/lib/webauthnBrowserPort', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@/lib/webauthnBrowserPort')>()
+vi.mock('@/lib/platform/webauthn', async () => {
+  const { createFakeWebAuthnBrowserPort } = await import('../../helpers/fakeWebAuthnBrowserPort')
   return {
-    ...actual,
-    createRealWebAuthnBrowserPort: () => actual.createFakeWebAuthnBrowserPort(),
+    createRealWebAuthnBrowserPort: () =>
+      createFakeWebAuthnBrowserPort({ supportsWebAuthn: () => webauthn.supported }),
   }
 })
 
-const MOCK_USER = { username: 'alice', role: 'user' as const, display_name: 'Alice' }
+const MOCK_SUBJECT = { username: 'alice', role: 'user' as const, displayName: 'Alice' }
+const MOCK_USER = { ...MOCK_SUBJECT, userId: 'u-alice' }
 
-vi.mock('@/contexts/AuthContext', () => ({
+vi.mock('@/contexts/AuthProvider', () => ({
   useAuth: vi.fn(() => ({
-    user: MOCK_USER,
+    view: { status: 'authenticated', subject: MOCK_SUBJECT },
     logout: mockLogout,
     refreshMe: mockRefreshMe,
     loginWithPasskey: vi.fn(),
@@ -123,17 +83,39 @@ const FAKE_CRED: PasskeyCredential = {
   last_used_at: '2025-06-01T12:00:00Z',
 }
 
+const ME_PATH = '/api/backend/auth/me'
+const PASSWORD_PATH = '/api/backend/auth/password'
+const CREDENTIALS_PATH = '/api/backend/auth/passkey/credentials'
+const CREDENTIALS_PREFIX = `${CREDENTIALS_PATH}/`
+const SESSIONS_PATH = '/api/backend/auth/sessions'
+const SESSIONS_PREFIX = `${SESSIONS_PATH}/`
+const REVOKE_OTHERS_PATH = '/api/backend/auth/sessions/revoke-others'
+
+const credentialPath = (id: string) => `${CREDENTIALS_PREFIX}${encodeURIComponent(id)}`
+const sessionPath = (id: string) => `${SESSIONS_PREFIX}${encodeURIComponent(id)}`
+
+let gw: GatewayDouble
+
+function callsTo(method: string, path: string) {
+  return gw.calls.filter((c) => c.method === method && c.path === path)
+}
+
+function callsToPrefix(method: string, prefix: string) {
+  return gw.calls.filter((c) => c.method === method && c.path.startsWith(prefix))
+}
+
 beforeEach(() => {
+  gw = createGatewayDouble()
+  holder.gw = gw
   vi.clearAllMocks()
-  mockGetPasskeyCredentials.mockResolvedValue({ credentials: [] })
-  mockGetSessions.mockResolvedValue({ sessions: [] })
-  mockRevokeSession.mockResolvedValue({ status: 'ok' })
-  mockRevokeOtherSessions.mockResolvedValue({ revoked_count: 0 })
+  gw.respond('GET', CREDENTIALS_PATH, { ok: true, value: { credentials: [] } })
+  gw.respond('GET', SESSIONS_PATH, { ok: true, value: { sessions: [] } })
+  gw.respond('DELETE', sessionPath('sid-other'), { ok: true, value: { status: 'ok' } })
+  gw.respond('POST', REVOKE_OTHERS_PATH, { ok: true, value: { revoked_count: 0 } })
   // clearAllMocks はモック実装をリセットしないため、テスト間漏れを防ぐため明示的に reset する
   // （LogoutButton.test.tsx と同じ理由）。
   mockRouterReplace.mockReset()
-  mockDeleteAccount.mockReset()
-  mockChangePassword.mockReset()
+  webauthn.supported = true
 })
 
 const SESSIONS = {
@@ -157,7 +139,7 @@ const SESSIONS = {
 
 describe('AccountSection — ログイン中のデバイス（#84）', () => {
   test('セッション一覧を表示し、現在のデバイスにバッジを付ける', async () => {
-    mockGetSessions.mockResolvedValue(SESSIONS)
+    gw.respond('GET', SESSIONS_PATH, { ok: true, value: SESSIONS })
     render(<AccountSection />)
 
     expect(await screen.findByText('Chrome on macOS')).toBeInTheDocument()
@@ -166,7 +148,7 @@ describe('AccountSection — ログイン中のデバイス（#84）', () => {
   })
 
   test('現在のデバイスには個別ログアウトボタンが無く、他デバイスにはある', async () => {
-    mockGetSessions.mockResolvedValue(SESSIONS)
+    gw.respond('GET', SESSIONS_PATH, { ok: true, value: SESSIONS })
     render(<AccountSection />)
 
     await screen.findByText('Safari on iOS')
@@ -181,7 +163,7 @@ describe('AccountSection — ログイン中のデバイス（#84）', () => {
   })
 
   test('個別ログアウトは確認後に revokeSession を呼ぶ', async () => {
-    mockGetSessions.mockResolvedValue(SESSIONS)
+    gw.respond('GET', SESSIONS_PATH, { ok: true, value: SESSIONS })
     render(<AccountSection />)
 
     await screen.findByText('Safari on iOS')
@@ -190,12 +172,14 @@ describe('AccountSection — ログイン中のデバイス（#84）', () => {
     )
     await userEvent.click(screen.getByRole('button', { name: /Safari on iOS をログアウト/ }))
 
-    await waitFor(() => expect(mockRevokeSession).toHaveBeenCalledWith('sid-other'))
+    await waitFor(() =>
+      expect(gw.calls).toContainEqual({ method: 'DELETE', path: sessionPath('sid-other'), body: undefined }),
+    )
   })
 
   test('「他のデバイスからログアウト」は確認後に revokeOtherSessions を呼び件数を表示', async () => {
-    mockGetSessions.mockResolvedValue(SESSIONS)
-    mockRevokeOtherSessions.mockResolvedValue({ revoked_count: 2 })
+    gw.respond('GET', SESSIONS_PATH, { ok: true, value: SESSIONS })
+    gw.respond('POST', REVOKE_OTHERS_PATH, { ok: true, value: { revoked_count: 2 } })
     render(<AccountSection />)
 
     await screen.findByText('Safari on iOS')
@@ -205,12 +189,12 @@ describe('AccountSection — ログイン中のデバイス（#84）', () => {
       screen.getByRole('button', { name: '他のデバイスからログアウトを実行' }),
     )
 
-    await waitFor(() => expect(mockRevokeOtherSessions).toHaveBeenCalled())
+    await waitFor(() => expect(callsTo('POST', REVOKE_OTHERS_PATH)).not.toHaveLength(0))
     expect(await screen.findByText(/他の 2 台のデバイスからログアウトしました/)).toBeInTheDocument()
   })
 
   test('他デバイスが無ければ一括ログアウトボタンは無効', async () => {
-    mockGetSessions.mockResolvedValue({ sessions: [SESSIONS.sessions[0]] }) // current のみ
+    gw.respond('GET', SESSIONS_PATH, { ok: true, value: { sessions: [SESSIONS.sessions[0]] } }) // current のみ
     render(<AccountSection />)
 
     await screen.findByText('Chrome on macOS')
@@ -227,7 +211,7 @@ describe('AccountSection — Passkey 登録', () => {
   })
 
   test('登録ボタンをクリックすると registerPasskey が呼ばれる', async () => {
-    mockRegisterPasskey.mockResolvedValue(undefined)
+    mockRegisterPasskey.mockResolvedValue({ ok: true, value: undefined })
     render(<AccountSection />)
 
     await userEvent.click(await screen.findByRole('button', { name: /passkey を登録/i }))
@@ -236,10 +220,13 @@ describe('AccountSection — Passkey 登録', () => {
   })
 
   test('登録成功後に成功メッセージを表示し一覧を再取得する', async () => {
-    mockRegisterPasskey.mockResolvedValue(undefined)
-    mockGetPasskeyCredentials
-      .mockResolvedValueOnce({ credentials: [] })
-      .mockResolvedValueOnce({ credentials: [FAKE_CRED] })
+    mockRegisterPasskey.mockResolvedValue({ ok: true, value: undefined })
+    gw.respondWith('GET', CREDENTIALS_PATH, () =>
+      Promise.resolve({
+        ok: true,
+        value: callsTo('GET', CREDENTIALS_PATH).length === 1 ? { credentials: [] } : { credentials: [FAKE_CRED] },
+      }),
+    )
 
     render(<AccountSection />)
 
@@ -247,7 +234,7 @@ describe('AccountSection — Passkey 登録', () => {
 
     await waitFor(() => screen.getByText(/登録しました/i))
     // 再取得後に一覧が更新される
-    expect(mockGetPasskeyCredentials).toHaveBeenCalledTimes(2)
+    expect(callsTo('GET', CREDENTIALS_PATH)).toHaveLength(2)
   })
 
   test('登録中キャンセル (NotAllowedError) 時は汎用エラーメッセージを表示する', async () => {
@@ -262,8 +249,7 @@ describe('AccountSection — Passkey 登録', () => {
   })
 
   test('登録 API エラー時は失敗メッセージを表示する', async () => {
-    const { ApiError } = await import('@/lib/api')
-    mockRegisterPasskey.mockRejectedValue(new ApiError(400, 'Bad request'))
+    mockRegisterPasskey.mockResolvedValue({ ok: false, failure: { kind: 'server', status: 500 } })
     render(<AccountSection />)
 
     await userEvent.click(await screen.findByRole('button', { name: /passkey を登録/i }))
@@ -274,7 +260,7 @@ describe('AccountSection — Passkey 登録', () => {
 
 describe('AccountSection — Passkey 一覧の読み込み失敗（issue #164）', () => {
   test('読み込み失敗時はエラーメッセージと再試行ボタンを表示し、空一覧の文言は出さない', async () => {
-    mockGetPasskeyCredentials.mockRejectedValue(new Error('network error'))
+    gw.respondWith('GET', CREDENTIALS_PATH, () => Promise.reject(new Error('network error')))
     render(<AccountSection />)
 
     await screen.findByText(/passkey 一覧の読み込みに失敗しました/i)
@@ -282,16 +268,18 @@ describe('AccountSection — Passkey 一覧の読み込み失敗（issue #164）
   })
 
   test('再試行ボタンをクリックすると getPasskeyCredentials を再度呼び、成功すれば一覧を表示する', async () => {
-    mockGetPasskeyCredentials
-      .mockRejectedValueOnce(new Error('network error'))
-      .mockResolvedValueOnce({ credentials: [FAKE_CRED] })
+    gw.respondWith('GET', CREDENTIALS_PATH, () =>
+      callsTo('GET', CREDENTIALS_PATH).length === 1
+        ? Promise.reject(new Error('network error'))
+        : Promise.resolve({ ok: true, value: { credentials: [FAKE_CRED] } }),
+    )
     render(<AccountSection />)
 
     await userEvent.click(
       await screen.findByRole('button', { name: /passkey 一覧を再試行/i }),
     )
 
-    await waitFor(() => expect(mockGetPasskeyCredentials).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(callsTo('GET', CREDENTIALS_PATH)).toHaveLength(2))
     await screen.findByText('My Passkey')
     expect(screen.queryByText(/passkey 一覧の読み込みに失敗しました/i)).not.toBeInTheDocument()
   })
@@ -299,7 +287,7 @@ describe('AccountSection — Passkey 一覧の読み込み失敗（issue #164）
 
 describe('AccountSection — ログイン中デバイス一覧の読み込み失敗（issue #164）', () => {
   test('読み込み失敗時はエラーメッセージと再試行ボタンを表示し、空一覧の文言は出さない', async () => {
-    mockGetSessions.mockRejectedValue(new Error('network error'))
+    gw.respondWith('GET', SESSIONS_PATH, () => Promise.reject(new Error('network error')))
     render(<AccountSection />)
 
     await screen.findByText(/ログイン中のデバイスの読み込みに失敗しました/i)
@@ -307,16 +295,18 @@ describe('AccountSection — ログイン中デバイス一覧の読み込み失
   })
 
   test('再試行ボタンをクリックすると getSessions を再度呼び、成功すれば一覧を表示する', async () => {
-    mockGetSessions
-      .mockRejectedValueOnce(new Error('network error'))
-      .mockResolvedValueOnce(SESSIONS)
+    gw.respondWith('GET', SESSIONS_PATH, () =>
+      callsTo('GET', SESSIONS_PATH).length === 1
+        ? Promise.reject(new Error('network error'))
+        : Promise.resolve({ ok: true, value: SESSIONS }),
+    )
     render(<AccountSection />)
 
     await userEvent.click(
       await screen.findByRole('button', { name: /ログイン中のデバイスを再試行/i }),
     )
 
-    await waitFor(() => expect(mockGetSessions).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(callsTo('GET', SESSIONS_PATH)).toHaveLength(2))
     await screen.findByText('Chrome on macOS')
     expect(screen.queryByText(/ログイン中のデバイスの読み込みに失敗しました/i)).not.toBeInTheDocument()
   })
@@ -324,7 +314,7 @@ describe('AccountSection — ログイン中デバイス一覧の読み込み失
 
 describe('AccountSection — 登録済み Passkey 一覧', () => {
   test('クレデンシャルが表示される', async () => {
-    mockGetPasskeyCredentials.mockResolvedValue({ credentials: [FAKE_CRED] })
+    gw.respond('GET', CREDENTIALS_PATH, { ok: true, value: { credentials: [FAKE_CRED] } })
 
     render(<AccountSection />)
 
@@ -334,7 +324,7 @@ describe('AccountSection — 登録済み Passkey 一覧', () => {
 
   test('name が null の場合は credential_id を truncate して表示する', async () => {
     const credWithoutName: PasskeyCredential = { ...FAKE_CRED, name: null }
-    mockGetPasskeyCredentials.mockResolvedValue({ credentials: [credWithoutName] })
+    gw.respond('GET', CREDENTIALS_PATH, { ok: true, value: { credentials: [credWithoutName] } })
 
     render(<AccountSection />)
 
@@ -343,7 +333,7 @@ describe('AccountSection — 登録済み Passkey 一覧', () => {
   })
 
   test('クレデンシャルが 0 件のときは「登録済みなし」を表示する', async () => {
-    mockGetPasskeyCredentials.mockResolvedValue({ credentials: [] })
+    gw.respond('GET', CREDENTIALS_PATH, { ok: true, value: { credentials: [] } })
 
     render(<AccountSection />)
 
@@ -353,7 +343,7 @@ describe('AccountSection — 登録済み Passkey 一覧', () => {
 
 describe('AccountSection — Passkey 削除', () => {
   test('削除ボタンをクリックすると確認 UI が表示される', async () => {
-    mockGetPasskeyCredentials.mockResolvedValue({ credentials: [FAKE_CRED] })
+    gw.respond('GET', CREDENTIALS_PATH, { ok: true, value: { credentials: [FAKE_CRED] } })
 
     render(<AccountSection />)
 
@@ -363,12 +353,12 @@ describe('AccountSection — Passkey 削除', () => {
     // 確認 UI が表示される
     await waitFor(() => screen.getByText(/削除しますか/i))
     // API はまだ呼ばれていない
-    expect(mockDeletePasskeyCredential).not.toHaveBeenCalled()
+    expect(callsToPrefix('DELETE', CREDENTIALS_PREFIX)).toHaveLength(0)
   })
 
   test('確認 UI で「削除する」をクリックすると API が呼ばれる', async () => {
-    mockGetPasskeyCredentials.mockResolvedValue({ credentials: [FAKE_CRED] })
-    mockDeletePasskeyCredential.mockResolvedValue({ status: 'ok' })
+    gw.respond('GET', CREDENTIALS_PATH, { ok: true, value: { credentials: [FAKE_CRED] } })
+    gw.respond('DELETE', credentialPath(FAKE_CRED.credential_id), { ok: true, value: { status: 'ok' } })
 
     render(<AccountSection />)
 
@@ -379,12 +369,16 @@ describe('AccountSection — Passkey 削除', () => {
     await userEvent.click(await screen.findByRole('button', { name: /My Passkey を削除/i }))
 
     await waitFor(() =>
-      expect(mockDeletePasskeyCredential).toHaveBeenCalledWith(FAKE_CRED.credential_id),
+      expect(gw.calls).toContainEqual({
+        method: 'DELETE',
+        path: credentialPath(FAKE_CRED.credential_id),
+        body: undefined,
+      }),
     )
   })
 
   test('確認 UI で「キャンセル」をクリックすると削除されない', async () => {
-    mockGetPasskeyCredentials.mockResolvedValue({ credentials: [FAKE_CRED] })
+    gw.respond('GET', CREDENTIALS_PATH, { ok: true, value: { credentials: [FAKE_CRED] } })
 
     render(<AccountSection />)
 
@@ -400,14 +394,17 @@ describe('AccountSection — Passkey 削除', () => {
     // 確認 UI が閉じられる
     await waitFor(() => expect(screen.queryByText(/削除しますか/i)).not.toBeInTheDocument())
     // API は呼ばれていない
-    expect(mockDeletePasskeyCredential).not.toHaveBeenCalled()
+    expect(callsToPrefix('DELETE', CREDENTIALS_PREFIX)).toHaveLength(0)
   })
 
   test('削除後に一覧が再取得される', async () => {
-    mockGetPasskeyCredentials
-      .mockResolvedValueOnce({ credentials: [FAKE_CRED] })
-      .mockResolvedValueOnce({ credentials: [] })
-    mockDeletePasskeyCredential.mockResolvedValue({ status: 'ok' })
+    gw.respondWith('GET', CREDENTIALS_PATH, () =>
+      Promise.resolve({
+        ok: true,
+        value: callsTo('GET', CREDENTIALS_PATH).length === 1 ? { credentials: [FAKE_CRED] } : { credentials: [] },
+      }),
+    )
+    gw.respond('DELETE', credentialPath(FAKE_CRED.credential_id), { ok: true, value: { status: 'ok' } })
 
     render(<AccountSection />)
 
@@ -417,7 +414,7 @@ describe('AccountSection — Passkey 削除', () => {
     // 「削除する」をクリック（aria-label で検索）
     await userEvent.click(await screen.findByRole('button', { name: /My Passkey を削除/i }))
 
-    await waitFor(() => expect(mockGetPasskeyCredentials).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(callsTo('GET', CREDENTIALS_PATH)).toHaveLength(2))
     await screen.findByText(/登録済みの passkey はありません/i)
   })
 })
@@ -436,7 +433,7 @@ describe('AccountSection — パスワード変更', () => {
     await waitFor(() =>
       screen.getByText('新しいパスワードは12文字以上にしてください')
     )
-    expect(mockChangePassword).not.toHaveBeenCalled()
+    expect(callsTo('POST', PASSWORD_PATH)).toHaveLength(0)
   })
 
   test('12文字で2クラスのみのパスワード送信は前ブロックで拒否', async () => {
@@ -453,7 +450,7 @@ describe('AccountSection — パスワード変更', () => {
     await waitFor(() =>
       screen.getByText('小文字・大文字・数字・記号のうち3種類以上を含めてください')
     )
-    expect(mockChangePassword).not.toHaveBeenCalled()
+    expect(callsTo('POST', PASSWORD_PATH)).toHaveLength(0)
   })
 
   test('空白を含む12文字2クラスのパスワード送信は前ブロックで拒否（backend と一致）', async () => {
@@ -470,7 +467,47 @@ describe('AccountSection — パスワード変更', () => {
     await waitFor(() =>
       screen.getByText('小文字・大文字・数字・記号のうち3種類以上を含めてください')
     )
-    expect(mockChangePassword).not.toHaveBeenCalled()
+    expect(callsTo('POST', PASSWORD_PATH)).toHaveLength(0)
+  })
+
+  test('21文字のパスワード送信は前ブロックで拒否（上限20文字）', async () => {
+    render(<AccountSection />)
+
+    await userEvent.type(screen.getByLabelText('現在のパスワード'), 'current-password')
+    // 小文字・大文字・数字の 3 種・21 文字
+    await userEvent.type(screen.getByLabelText('新しいパスワード'), 'Abcdefghij12345678901')
+    await userEvent.click(screen.getByRole('button', { name: 'パスワードを変更' }))
+
+    await waitFor(() => screen.getByText('新しいパスワードは20文字以下にしてください'))
+    expect(callsTo('POST', PASSWORD_PATH)).toHaveLength(0)
+  })
+
+  test.each([
+    ['12文字', 'Abcd12345678'],
+    ['20文字', 'Abcdefghij1234567890'],
+  ])('%s（3種）のパスワードは送信される（境界値）', async (_label, password) => {
+    gw.respond('POST', PASSWORD_PATH, { ok: true, value: { status: 'ok' } })
+    render(<AccountSection />)
+
+    await userEvent.type(screen.getByLabelText('現在のパスワード'), 'current-password')
+    await userEvent.type(screen.getByLabelText('新しいパスワード'), password)
+    await userEvent.click(screen.getByRole('button', { name: 'パスワードを変更' }))
+
+    await waitFor(() =>
+      expect(gw.calls).toContainEqual({
+        method: 'POST',
+        path: PASSWORD_PATH,
+        body: { current_password: 'current-password', new_password: password },
+      }),
+    )
+    expect(screen.queryByText('新しいパスワードは20文字以下にしてください')).not.toBeInTheDocument()
+  })
+
+  test('ヒント文言は 12〜20文字・3種類以上を示す', () => {
+    render(<AccountSection />)
+
+    expect(screen.getByText('12〜20文字・小文字/大文字/数字/記号のうち3種類以上')).toBeInTheDocument()
+    expect(screen.queryByText('12文字以上・小文字/大文字/数字/記号のうち3種類以上')).not.toBeInTheDocument()
   })
 
   test('現在のパスワード空のまま送信時は前ブロックで拒否', async () => {
@@ -483,7 +520,7 @@ describe('AccountSection — パスワード変更', () => {
     await waitFor(() =>
       screen.getByText('現在のパスワードを入力してください')
     )
-    expect(mockChangePassword).not.toHaveBeenCalled()
+    expect(callsTo('POST', PASSWORD_PATH)).toHaveLength(0)
   })
 
   test.each([
@@ -503,8 +540,7 @@ describe('AccountSection — パスワード変更', () => {
   ])(
     '422 %s → 日本語対訳を表示',
     async (englishDetail, japaneseExpected) => {
-      const { ApiError } = await import('@/lib/api')
-      mockChangePassword.mockRejectedValue(new ApiError(422, englishDetail))
+      gw.respond('POST', PASSWORD_PATH, { ok: false, failure: { kind: 'validation', detail: englishDetail } })
       render(<AccountSection />)
 
       await userEvent.type(
@@ -518,13 +554,12 @@ describe('AccountSection — パスワード変更', () => {
       await userEvent.click(screen.getByRole('button', { name: 'パスワードを変更' }))
 
       await waitFor(() => screen.getByText(japaneseExpected))
-      expect(mockChangePassword).toHaveBeenCalled()
+      expect(callsTo('POST', PASSWORD_PATH)).not.toHaveLength(0)
     }
   )
 
   test('422 未知 detail → 原文付き文言を表示', async () => {
-    const { ApiError } = await import('@/lib/api')
-    mockChangePassword.mockRejectedValue(new ApiError(422, 'unknown error detail'))
+    gw.respond('POST', PASSWORD_PATH, { ok: false, failure: { kind: 'validation', detail: 'unknown error detail' } })
     render(<AccountSection />)
 
     await userEvent.type(
@@ -543,8 +578,7 @@ describe('AccountSection — パスワード変更', () => {
   })
 
   test('400 → 「現在のパスワードが正しくありません」を表示', async () => {
-    const { ApiError } = await import('@/lib/api')
-    mockChangePassword.mockRejectedValue(new ApiError(400, 'Invalid password'))
+    gw.respond('POST', PASSWORD_PATH, { ok: false, failure: { kind: 'validation', detail: 'Bad request', reason: 'rule' } })
     render(<AccountSection />)
 
     await userEvent.type(
@@ -563,7 +597,7 @@ describe('AccountSection — パスワード変更', () => {
   })
 
   test('成功後は成功文言を表示し入力をクリア', async () => {
-    mockChangePassword.mockResolvedValue({ status: 'ok' })
+    gw.respond('POST', PASSWORD_PATH, { ok: true, value: { status: 'ok' } })
     render(<AccountSection />)
 
     const currentPwInput = screen.getByLabelText('現在のパスワード')
@@ -576,7 +610,11 @@ describe('AccountSection — パスワード変更', () => {
     await waitFor(() =>
       screen.getByText('パスワードを変更しました')
     )
-    expect(mockChangePassword).toHaveBeenCalledWith('current-password', 'Abcd1234567!')
+    expect(gw.calls).toContainEqual({
+      method: 'POST',
+      path: PASSWORD_PATH,
+      body: { current_password: 'current-password', new_password: 'Abcd1234567!' },
+    })
     // 入力フィールドがクリアされていることを確認
     expect(currentPwInput).toHaveValue('')
     expect(newPwInput).toHaveValue('')
@@ -591,7 +629,7 @@ describe('AccountSection — アカウント削除（退会・issue #133）', ()
 
     expect(screen.getByText(/削除され、復元できません/)).toBeInTheDocument()
     expect(screen.getByLabelText('退会確認用の現在のパスワード')).toBeInTheDocument()
-    expect(mockDeleteAccount).not.toHaveBeenCalled()
+    expect(callsTo('DELETE', ME_PATH)).toHaveLength(0)
   })
 
   test('確認 UI で「キャンセル」をクリックすると閉じて deleteAccount は呼ばれない', async () => {
@@ -601,25 +639,30 @@ describe('AccountSection — アカウント削除（退会・issue #133）', ()
     await userEvent.click(screen.getByRole('button', { name: 'キャンセル' }))
 
     expect(screen.queryByText(/削除され、復元できません/)).not.toBeInTheDocument()
-    expect(mockDeleteAccount).not.toHaveBeenCalled()
+    expect(callsTo('DELETE', ME_PATH)).toHaveLength(0)
   })
 
   test('パスワードを入力して実行すると deleteAccount を呼び、成功後は認証状態をクリアしてログイン画面へ遷移する', async () => {
-    mockDeleteAccount.mockResolvedValue(undefined)
+    gw.respond('DELETE', ME_PATH, { ok: true, value: undefined })
     render(<AccountSection />)
 
     await userEvent.click(screen.getByRole('button', { name: '退会する' }))
     await userEvent.type(screen.getByLabelText('退会確認用の現在のパスワード'), 'my-password')
     await userEvent.click(screen.getByRole('button', { name: '退会を実行する' }))
 
-    await waitFor(() => expect(mockDeleteAccount).toHaveBeenCalledWith('my-password'))
+    await waitFor(() =>
+      expect(gw.calls).toContainEqual({
+        method: 'DELETE',
+        path: ME_PATH,
+        body: { current_password: 'my-password' },
+      }),
+    )
     await waitFor(() => expect(mockLogout).toHaveBeenCalledTimes(1))
     await waitFor(() => expect(mockRouterReplace).toHaveBeenCalledWith('/'))
   })
 
   test('パスワードが誤っている場合（403）は専用のエラーメッセージを表示し、ログアウトや遷移は行わない', async () => {
-    const { ApiError } = await import('@/lib/api')
-    mockDeleteAccount.mockRejectedValue(new ApiError(403, 'Invalid password'))
+    gw.respond('DELETE', ME_PATH, { ok: false, failure: { kind: 'forbidden' } })
     render(<AccountSection />)
 
     await userEvent.click(screen.getByRole('button', { name: '退会する' }))
@@ -632,8 +675,7 @@ describe('AccountSection — アカウント削除（退会・issue #133）', ()
   })
 
   test('最後の管理者の場合（409）は専用のエラーメッセージを表示する', async () => {
-    const { ApiError } = await import('@/lib/api')
-    mockDeleteAccount.mockRejectedValue(new ApiError(409, 'Cannot delete the last admin account'))
+    gw.respond('DELETE', ME_PATH, { ok: false, failure: { kind: 'conflict' } })
     render(<AccountSection />)
 
     await userEvent.click(screen.getByRole('button', { name: '退会する' }))
@@ -650,9 +692,8 @@ describe('AccountSection — アカウント削除（退会・issue #133）', ()
 // ==========================================================
 describe('AccountSection — accessibility', () => {
   test('Given Passkey credentials load fails, error message has role="alert"', async () => {
-    const { ApiError } = await import('@/lib/api')
-    mockGetPasskeyCredentials.mockRejectedValue(new ApiError(500, 'Server error'))
-    mockGetSessions.mockResolvedValue({ sessions: [] })
+    gw.respond('GET', CREDENTIALS_PATH, { ok: false, failure: { kind: 'server', status: 500 } })
+    gw.respond('GET', SESSIONS_PATH, { ok: true, value: { sessions: [] } })
 
     render(<AccountSection />)
 
@@ -663,9 +704,8 @@ describe('AccountSection — accessibility', () => {
   })
 
   test('Given sessions load fails, error message has role="alert"', async () => {
-    const { ApiError } = await import('@/lib/api')
-    mockGetPasskeyCredentials.mockResolvedValue({ credentials: [] })
-    mockGetSessions.mockRejectedValue(new ApiError(500, 'Server error'))
+    gw.respond('GET', CREDENTIALS_PATH, { ok: true, value: { credentials: [] } })
+    gw.respond('GET', SESSIONS_PATH, { ok: false, failure: { kind: 'server', status: 500 } })
 
     render(<AccountSection />)
 
@@ -684,25 +724,31 @@ describe('AccountSection — admin metrics link (ADR-075)', () => {
   // このブロック専用に admin ロールへ張り替えた後、必ずデフォルト（一般ユーザー）へ戻す。
   afterEach(() => {
     vi.mocked(useAuth).mockReturnValue({
-      status: 'authenticated',
-      user: MOCK_USER,
+      session: { kind: 'authenticated', user: MOCK_USER },
+      retry: vi.fn(),
+      view: { status: 'authenticated', subject: MOCK_SUBJECT },
       login: vi.fn(),
       logout: mockLogout,
       register: vi.fn(),
       refreshMe: mockRefreshMe,
       loginWithPasskey: vi.fn(),
+      registerSubjectLeaveStep: vi.fn(() => () => {}),
+      currentUserId: () => null,
     })
   })
 
   test('admin ユーザーには計測ダッシュボードへのリンクが表示される', async () => {
     vi.mocked(useAuth).mockReturnValue({
-      status: 'authenticated',
-      user: { username: 'admin', role: 'admin', display_name: 'Admin' },
+      session: { kind: 'authenticated', user: { username: 'admin', role: 'admin', displayName: 'Admin', userId: 'u-admin' } },
+      retry: vi.fn(),
+      view: { status: 'authenticated', subject: { username: 'admin', role: 'admin', displayName: 'Admin' } },
       login: vi.fn(),
       logout: mockLogout,
       register: vi.fn(),
       refreshMe: mockRefreshMe,
       loginWithPasskey: vi.fn(),
+      registerSubjectLeaveStep: vi.fn(() => () => {}),
+      currentUserId: () => null,
     })
 
     render(<AccountSection />)
@@ -715,5 +761,138 @@ describe('AccountSection — admin metrics link (ADR-075)', () => {
     render(<AccountSection />)
 
     expect(screen.queryByLabelText('計測ダッシュボードを開く')).not.toBeInTheDocument()
+  })
+})
+
+// ==========================================================
+// 特性テスト: 現行の挙動（request・文言・refreshMe/logout/遷移の順序と回数）を先に固定する
+// ==========================================================
+describe('AccountSection — web-slice-account-01 の特性テスト', () => {
+  test('web-slice-account-01: 表示名の更新が成功すると PATCH の body が { display_name } で、「表示名を更新しました」を出し、refreshMe を PATCH の後に 1 回呼ぶ', async () => {
+    let callsWhenRefreshed = -1
+    mockRefreshMe.mockImplementation(async () => {
+      callsWhenRefreshed = gw.calls.length
+    })
+    gw.respond('PATCH', ME_PATH, { ok: true, value: { user_id: 'u-alice', username: 'alice', role: 'user', display_name: 'Alice2' } })
+    render(<AccountSection />)
+
+    const input = screen.getByLabelText('表示名')
+    await userEvent.clear(input)
+    await userEvent.type(input, 'Alice2')
+    await userEvent.click(screen.getByRole('button', { name: '表示名を更新' }))
+
+    expect(await screen.findByText('表示名を更新しました')).toBeInTheDocument()
+    expect(callsTo('PATCH', ME_PATH)).toEqual([{ method: 'PATCH', path: ME_PATH, body: { display_name: 'Alice2' } }])
+    expect(mockRefreshMe).toHaveBeenCalledTimes(1)
+    const patchIndex = gw.calls.findIndex((c) => c.method === 'PATCH' && c.path === ME_PATH)
+    expect(callsWhenRefreshed).toBeGreaterThan(patchIndex)
+    mockRefreshMe.mockReset()
+  })
+
+  test('web-slice-account-01: 表示名の PATCH が API 失敗だと「表示名の更新に失敗しました」を出し、refreshMe を呼ばない', async () => {
+    gw.respond('PATCH', ME_PATH, { ok: false, failure: { kind: 'server', status: 500 } })
+    render(<AccountSection />)
+
+    await userEvent.click(screen.getByRole('button', { name: '表示名を更新' }))
+
+    expect(await screen.findByText('表示名の更新に失敗しました')).toBeInTheDocument()
+    expect(callsTo('PATCH', ME_PATH)).toHaveLength(1)
+    expect(mockRefreshMe).not.toHaveBeenCalled()
+  })
+
+  test('web-slice-account-01: 表示名の PATCH が reject しても「表示名の更新に失敗しました」を出し、refreshMe を呼ばない', async () => {
+    gw.respondWith('PATCH', ME_PATH, () => Promise.reject(new Error('network down')))
+    render(<AccountSection />)
+
+    await userEvent.click(screen.getByRole('button', { name: '表示名を更新' }))
+
+    expect(await screen.findByText('表示名の更新に失敗しました')).toBeInTheDocument()
+    expect(mockRefreshMe).not.toHaveBeenCalled()
+  })
+
+  test('web-slice-account-01: パスワード変更が reject すると「パスワード変更に失敗しました」を出し、入力欄は残る', async () => {
+    gw.respondWith('POST', PASSWORD_PATH, () => Promise.reject(new Error('network down')))
+    render(<AccountSection />)
+
+    const currentPwInput = screen.getByLabelText('現在のパスワード')
+    const newPwInput = screen.getByLabelText('新しいパスワード')
+    await userEvent.type(currentPwInput, 'current-password')
+    await userEvent.type(newPwInput, 'Abcd1234567!')
+    await userEvent.click(screen.getByRole('button', { name: 'パスワードを変更' }))
+
+    expect(await screen.findByText('パスワード変更に失敗しました')).toBeInTheDocument()
+    expect(currentPwInput).toHaveValue('current-password')
+    expect(newPwInput).toHaveValue('Abcd1234567!')
+  })
+
+  test('web-slice-account-01: 退会が reject すると「アカウントの削除に失敗しました」を出し、logout と router.replace を呼ばない', async () => {
+    gw.respondWith('DELETE', ME_PATH, () => Promise.reject(new Error('network down')))
+    render(<AccountSection />)
+
+    await userEvent.click(screen.getByRole('button', { name: '退会する' }))
+    await userEvent.type(screen.getByLabelText('退会確認用の現在のパスワード'), 'my-password')
+    await userEvent.click(screen.getByRole('button', { name: '退会を実行する' }))
+
+    expect(await screen.findByText('アカウントの削除に失敗しました')).toBeInTheDocument()
+    expect(mockLogout).not.toHaveBeenCalled()
+    expect(mockRouterReplace).not.toHaveBeenCalled()
+  })
+
+  test('web-slice-account-01: 個別ログアウトが API 失敗だと「ログアウトに失敗しました」を出し、セッション一覧を再取得しない', async () => {
+    gw.respond('GET', SESSIONS_PATH, { ok: true, value: SESSIONS })
+    gw.respond('DELETE', sessionPath('sid-other'), { ok: false, failure: { kind: 'server', status: 500 } })
+    render(<AccountSection />)
+
+    await screen.findByText('Safari on iOS')
+    expect(callsTo('GET', SESSIONS_PATH)).toHaveLength(1)
+    await userEvent.click(screen.getByRole('button', { name: /デバイスをログアウト: Safari on iOS/ }))
+    await userEvent.click(screen.getByRole('button', { name: /Safari on iOS をログアウト/ }))
+
+    expect(await screen.findByText('ログアウトに失敗しました')).toBeInTheDocument()
+    expect(callsTo('DELETE', sessionPath('sid-other'))).toHaveLength(1)
+    expect(callsTo('GET', SESSIONS_PATH)).toHaveLength(1)
+  })
+
+  test('web-slice-account-01: 一括ログアウトが API 失敗だと「一括ログアウトに失敗しました」を出し、セッション一覧を再取得しない', async () => {
+    gw.respond('GET', SESSIONS_PATH, { ok: true, value: SESSIONS })
+    gw.respond('POST', REVOKE_OTHERS_PATH, { ok: false, failure: { kind: 'server', status: 500 } })
+    render(<AccountSection />)
+
+    await screen.findByText('Safari on iOS')
+    expect(callsTo('GET', SESSIONS_PATH)).toHaveLength(1)
+    await userEvent.click(screen.getByRole('button', { name: '他のデバイスからログアウト' }))
+    await userEvent.click(screen.getByRole('button', { name: '他のデバイスからログアウトを実行' }))
+
+    expect(await screen.findByText('一括ログアウトに失敗しました')).toBeInTheDocument()
+    expect(callsTo('POST', REVOKE_OTHERS_PATH)).toHaveLength(1)
+    expect(callsTo('GET', SESSIONS_PATH)).toHaveLength(1)
+  })
+
+  test('web-slice-account-01: Passkey の削除が API 失敗だと「Passkey の削除に失敗しました」を出し、一覧を再取得しない', async () => {
+    gw.respond('GET', CREDENTIALS_PATH, { ok: true, value: { credentials: [FAKE_CRED] } })
+    gw.respond('DELETE', credentialPath(FAKE_CRED.credential_id), { ok: false, failure: { kind: 'server', status: 500 } })
+    render(<AccountSection />)
+
+    await userEvent.click(await screen.findByRole('button', { name: /削除/i }))
+    await userEvent.click(await screen.findByRole('button', { name: /My Passkey を削除/i }))
+
+    expect(await screen.findByText('Passkey の削除に失敗しました')).toBeInTheDocument()
+    expect(callsTo('DELETE', credentialPath(FAKE_CRED.credential_id))).toHaveLength(1)
+    expect(callsTo('GET', CREDENTIALS_PATH)).toHaveLength(1)
+  })
+
+  test('web-slice-account-01: WebAuthn 非対応だと「Passkey を登録」ボタンが disabled になり、aria-label が非対応を示す', async () => {
+    webauthn.supported = false
+    render(<AccountSection />)
+
+    const button = await screen.findByRole('button', { name: 'お使いのブラウザは Passkey に対応していません' })
+    expect(button).toBeDisabled()
+    expect(screen.queryByRole('button', { name: 'Passkey を登録' })).not.toBeInTheDocument()
+  })
+
+  test('web-slice-account-01: WebAuthn 対応なら「Passkey を登録」ボタンは有効（非対応の対照）', async () => {
+    render(<AccountSection />)
+
+    expect(await screen.findByRole('button', { name: 'Passkey を登録' })).toBeEnabled()
   })
 })
