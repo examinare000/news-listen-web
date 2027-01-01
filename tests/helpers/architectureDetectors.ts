@@ -21,6 +21,7 @@ const ALLOWED_CROSS_CONTEXT: ReadonlyArray<readonly [string, string]> = [
   ['learning', 'catalog'],
   ['admin', 'catalog'],
   ['admin', 'account'],
+  ['preferences', 'playback'],
 ]
 
 const FORBIDDEN_FRAMEWORK_PACKAGES = (specifier: string): boolean =>
@@ -30,10 +31,6 @@ const PRES_FORBIDDEN_EXACT = new Set([
   'lib/api',
   'lib/audioCache',
   'lib/sfx',
-  'lib/reportClientError',
-  'lib/pushBrowserPort',
-  'lib/webauthnBrowserPort',
-  'lib/swCacheCleanup',
   'lib/config',
 ])
 
@@ -48,10 +45,10 @@ function isPresForbiddenInfrastructure(resolved: string): boolean {
   )
 }
 
-/** PRES が `lib/playback/domain/{session,queue}` から値を import する違反か。 */
+/** PRES が `lib/playback/domain/{session,queue}` と `lib/playback/application/session` から値を import する違反か。 */
 function isPresPlaybackValueImport(imp: ImportRecord): boolean {
   if (imp.resolved === null || imp.typeOnly) return false
-  if (imp.resolved === 'lib/playback/domain/queue') return true
+  if (imp.resolved === 'lib/playback/domain/queue' || imp.resolved === 'lib/playback/application/session') return true
   if (imp.resolved !== 'lib/playback/domain/session') return false
   const onlySpeeds =
     !imp.hasDefault &&
@@ -60,6 +57,18 @@ function isPresPlaybackValueImport(imp: ImportRecord): boolean {
     imp.valueNames.length > 0 &&
     imp.valueNames.every((n) => n === 'PLAYBACK_SPEEDS')
   return !onlySpeeds
+}
+
+/** PRES が単語テストの domain・session から値を import する違反か（web-dec-179。型だけの import は許す）。 */
+function isPresVocabularyTestValueImport(imp: ImportRecord): boolean {
+  if (imp.resolved === null || imp.typeOnly) return false
+  return imp.resolved === 'lib/learning/domain/vocabularyTest' || imp.resolved === 'lib/learning/application/vocabularyTestSession'
+}
+
+/** PRES が再開時の確認の判定・控えから値を import する違反か（web-dec-185。型だけの import は許す）。 */
+function isPresResumeValueImport(imp: ImportRecord): boolean {
+  if (imp.resolved === null || imp.typeOnly) return false
+  return imp.resolved === 'lib/playback/domain/resumeConfirmation' || imp.resolved === 'lib/playback/application/resumeAdvisor'
 }
 
 const isDomainOrAppModule = (resolved: string): boolean => {
@@ -100,7 +109,10 @@ export function detectImportRows(file: string, source: string): Row[] {
       }
       add('web-dep-01', specifier)
     } else if (layer === 'APP') {
-      if (resolved === null) continue
+      if (resolved === null) {
+        if (FORBIDDEN_FRAMEWORK_PACKAGES(specifier)) add('web-dep-02', specifier)
+        continue
+      }
       const ownContext = contextOf(file)
       const targetLayer = layerOf(resolved)
       if (targetLayer === 'SHARED') continue
@@ -111,7 +123,9 @@ export function detectImportRows(file: string, source: string): Row[] {
       add('web-dep-02', specifier)
     } else if (layer === 'PRES') {
       if (resolved === null) continue
-      if (isPresForbiddenInfrastructure(resolved) || isPresPlaybackValueImport(imp)) add('web-dep-05', specifier)
+      if (isPresForbiddenInfrastructure(resolved) || isPresPlaybackValueImport(imp) || isPresVocabularyTestValueImport(imp) || isPresResumeValueImport(imp)) {
+        add('web-dep-05', specifier)
+      }
     } else if (file.startsWith('contexts/')) {
       if (resolved !== null && (resolved === 'components' || resolved.startsWith('components/'))) {
         add('web-dep-06', specifier)
@@ -210,18 +224,18 @@ export function detectGlobalRows(file: string, source: string): Row[] {
 // web-dep-04（データモデルの漏れ）・web-dep-11（localStorage）
 // ---------------------------------------------------------------------------
 
-/** web-dep-04 (a): INFRA・DOMAIN・APP 以外のファイルが `@/types`（`types/**`）を import する。 */
+/** web-dep-04 (a): INFRA・DOMAIN・APP 以外のファイルが `@/lib/api/dto`・`@/types`（`types/**`）を import する。 */
 export function detectTypesImportRows(file: string, source: string): Row[] {
   const layer = layerOf(file)
   if (layer === 'INFRA' || layer === 'DOMAIN' || layer === 'APP') return []
   return collectImports(file, source)
-    .filter((imp) => imp.resolved !== null && (imp.resolved === 'types' || imp.resolved.startsWith('types/')))
+    .filter((imp) => imp.resolved !== null && (imp.resolved === 'lib/api/dto' || imp.resolved === 'types' || imp.resolved.startsWith('types/')))
     .map((imp) => ({ rule: 'web-dep-04', file, specifier: imp.specifier }))
 }
 
-/** `types/index.ts` が自分で宣言して export する型の名前（再 export を除く）。 */
-export function collectOwnDeclaredTypeNames(typesIndexSource: string): Set<string> {
-  const sf = parseSource('types/index.ts', typesIndexSource)
+/** `lib/api/dto.ts` が自分で宣言して export する型の名前（再 export を除く）。 */
+export function collectOwnDeclaredTypeNames(dtoSource: string): Set<string> {
+  const sf = parseSource('lib/api/dto.ts', dtoSource)
   const names = new Set<string>()
   for (const statement of sf.statements) {
     const exported = ts.canHaveModifiers(statement)
@@ -278,7 +292,7 @@ function topLevelTypeDeclarationNames(sf: ts.SourceFile): Set<string> {
 }
 
 /**
- * web-dep-04 (b): DOMAIN・APP の export する宣言の中に、`types/index.ts` が自分で宣言した型名が型参照として現れる。
+ * web-dep-04 (b): DOMAIN・APP の export する宣言の中に、`lib/api/dto.ts` が自分で宣言した型名が型参照として現れる。
  * そのファイル自身が同名の型を宣言しているとき、参照はその型に解決されるので DTO の漏れではなく、数えない。
  */
 export function detectDomainTypeReferenceRows(file: string, source: string, dtoTypeNames: ReadonlySet<string>): Row[] {
@@ -373,6 +387,23 @@ function regexStarts(body: string, pattern: RegExp): number[] {
   return [...body.matchAll(new RegExp(pattern.source, flags))].map((m) => m.index)
 }
 
+/** `switch (X.status) {` の波括弧の対応で本体を切り出し、その中に `case <数値>` がある switch の開始位置を返す。 */
+function numericStatusSwitchStarts(ctx: MatchContext): number[] {
+  const body = ctx.body
+  const starts: number[] = []
+  for (const head of body.matchAll(/\bswitch\s*\(\s*[\w.?]*\.status\s*\)\s*\{/g)) {
+    let depth = 1
+    let i = head.index + head[0].length
+    const bodyStart = i
+    for (; i < body.length && depth > 0; i++) {
+      if (body[i] === '{') depth++
+      else if (body[i] === '}') depth--
+    }
+    if (/\bcase\s+\d/.test(body.slice(bodyStart, i))) starts.push(head.index)
+  }
+  return starts
+}
+
 const lineOf = (body: string, index: number): number => body.slice(0, index).split('\n').length
 
 function arrayLiteralStarts(
@@ -452,17 +483,62 @@ export const RULE_DEFINITIONS: readonly RuleDefinition[] = [
       {
         label: '86400',
         find: (ctx) => regexStarts(ctx.body, /\b86400\b/),
-        // 新 Spec §7: lib/format.ts の 86400 は除外
-        excludeFile: only('lib/format.ts'),
+        // 新 Spec §7: lib/presentation/format.ts の 86400 は除外
+        excludeFile: only('lib/presentation/format.ts'),
       },
     ],
+  },
+  {
+    rule: 'web-rule-catalog-04',
+    allowed: only('lib/catalog/infrastructure/catalogGateway.ts'),
+    patterns: [{ label: 'is_starred', find: (ctx) => regexStarts(ctx.body, /\bis_starred\b/) }],
   },
   {
     rule: 'web-rule-catalog-06',
     allowed: only('lib/catalog/domain/generationWatch.ts'),
     patterns: [
       { label: 'POLL_TIMEOUT_MS', find: (ctx) => regexStarts(ctx.body, /\bPOLL_TIMEOUT_MS\b/) },
+      { label: 'GENERATION_WATCH_TIMEOUT_MS', find: (ctx) => regexStarts(ctx.body, /\bGENERATION_WATCH_TIMEOUT_MS\b/) },
       { label: "!== 'completed' && … === 'completed'", find: (ctx) => regexStarts(ctx.body, CT6_TRANSITION) },
+    ],
+  },
+  {
+    rule: 'web-rule-catalog-09',
+    allowed: only('lib/catalog/domain/featuredCategory.ts'),
+    patterns: [
+      {
+        label: "'tech' と他の文字列リテラルを含む配列リテラル",
+        find: (ctx) =>
+          arrayLiteralStarts(ctx, (elements) => {
+            const values = stringValues(elements)
+            return values.includes('tech') && values.length >= 2
+          }),
+      },
+    ],
+  },
+  {
+    rule: 'web-rule-catalog-10',
+    allowed: only('lib/catalog/domain/episode.ts'),
+    patterns: [
+      {
+        label: "source_kind と 'featured' の比較",
+        find: (ctx) => [
+          ...regexStarts(ctx.body, /\bsource_kind\s*[!=]==\s*(['"])featured\1/),
+          ...regexStarts(ctx.body, /(['"])featured\1\s*[!=]==\s*[\w.?]*\bsource_kind\b/),
+        ],
+      },
+    ],
+  },
+  {
+    rule: 'web-rule-catalog-11',
+    allowed: only(
+      'lib/catalog/domain/episode.ts',
+      'lib/catalog/presentation/failureMessage.ts',
+      'lib/catalog/infrastructure/episodeMapper.ts',
+    ),
+    patterns: [
+      { label: "'generation_failed'", find: (ctx) => regexStarts(ctx.body, /(['"`])generation_failed\1/) },
+      { label: "'quota_exhausted'", find: (ctx) => regexStarts(ctx.body, /(['"`])quota_exhausted\1/) },
     ],
   },
   {
@@ -475,6 +551,24 @@ export const RULE_DEFINITIONS: readonly RuleDefinition[] = [
         label: 'countPasswordCharacterClasses',
         find: (ctx) => regexStarts(ctx.body, /\bcountPasswordCharacterClasses\b/),
       },
+    ],
+  },
+  {
+    rule: 'web-rule-account-01',
+    allowed: only('lib/account/domain/authSession.ts', 'lib/account/application/accountSession.ts'),
+    patterns: [
+      { label: "type: 'unauthorized'", find: (ctx) => regexStarts(ctx.body, /\btype\s*:\s*'unauthorized'/) },
+      { label: ".type === 'unauthorized'", find: (ctx) => regexStarts(ctx.body, /\.type\s*[!=]==?\s*'unauthorized'/) },
+    ],
+  },
+  {
+    rule: 'web-rule-account-04',
+    allowed: only('lib/account/domain/username.ts'),
+    patterns: [
+      { label: '{2,31}', find: (ctx) => regexStarts(ctx.body, /\{2,31\}/) },
+      { label: '{3,32}', find: (ctx) => regexStarts(ctx.body, /\{3,32\}/) },
+      { label: 'username.length', find: (ctx) => regexStarts(ctx.body, /username\.length/i) },
+      { label: 'USERNAME_MIN_LENGTH', find: (ctx) => regexStarts(ctx.body, /\bUSERNAME_MIN_LENGTH\b/) },
     ],
   },
   {
@@ -531,6 +625,19 @@ export const RULE_DEFINITIONS: readonly RuleDefinition[] = [
     ],
   },
   {
+    rule: 'web-rule-learning-07',
+    allowed: only('lib/learning/domain/vocabularyTest.ts', 'lib/learning/infrastructure/learningGateway.ts'),
+    patterns: [{ label: 'self_known', find: (ctx) => regexStarts(ctx.body, /\bself_known\b/) }],
+  },
+  {
+    rule: 'web-rule-admin-02',
+    allowed: only('lib/admin/domain/featuredOrder.ts'),
+    patterns: [
+      { label: 'Math.max(...', find: (ctx) => regexStarts(ctx.body, /Math\.max\(\s*\.\.\./) },
+      { label: 'order !==', find: (ctx) => regexStarts(ctx.body, /\border\s*!==/) },
+    ],
+  },
+  {
     rule: 'web-dep-08',
     allowed: (file) =>
       file === 'lib/api/gateway.ts' || file === 'lib/platform/cacheStore.ts' || file.startsWith('app/api/'),
@@ -542,6 +649,7 @@ export const RULE_DEFINITIONS: readonly RuleDefinition[] = [
           ...regexStarts(ctx.body, /\d\s*(===|!==|==|!=|<=|>=|<|>)\s*[\w.?]*\.status\b/),
         ],
       },
+      { label: 'switch (.status) の数値 case', find: numericStatusSwitchStarts },
     ],
   },
 ]

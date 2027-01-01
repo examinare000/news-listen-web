@@ -1,17 +1,14 @@
 import React from 'react'
-import { formatDate, formatRelativeTime } from '@/lib/format'
-import { useApp } from '@/contexts/AppContext'
+import { formatDate, formatRelativeTime } from '@/lib/presentation/format'
+import { usePreferences } from '@/contexts/PreferencesProvider'
+import { timeFormat } from '@/lib/preferences/domain/settings'
 import { Menu } from '@/components/ui/Menu'
 import { DIFFICULTY_LABELS } from '@/components/ui/DifficultyBadge'
-import type { Article, DifficultyLevel } from '@/types/index'
-
-// DIFFICULTY_LABELS のキー順（toeic_600 → ... → eiken_p1）をメニュー表示順として使う。
-// WHY: 難易度の並びを別途配列で複製すると表示順の二重管理になるため、
-// 既存のラベル定義（Record）のキー順を単一の正本として再利用する。
-const DIFFICULTY_MENU_ORDER = Object.keys(DIFFICULTY_LABELS) as DifficultyLevel[]
+import type { ArticleCardView } from '@/lib/catalog/application/readModels'
+import { DIFFICULTY_LEVELS, type DifficultyLevel } from '@/lib/shared/difficulty'
 
 interface ArticleCardProps {
-  article: Article
+  article: ArticleCardView
   onStar: (id: string, difficulty?: DifficultyLevel) => void
   onDismiss: (id: string) => void
   busy: boolean
@@ -75,12 +72,12 @@ export function ArticleCard({
   readOnly = false,
   onUnstar,
 }: ArticleCardProps) {
-  const { state } = useApp()
+  const { get } = usePreferences()
 
   // WHY: now を current time に注入して相対表記を計算する（決定的にテスト可能）
-  const formattedDate = state.timeFormat === 'relative'
-    ? formatRelativeTime(new Date(article.published_at), new Date())
-    : formatDate(article.published_at)
+  const formattedDate = get(timeFormat) === 'relative'
+    ? formatRelativeTime(new Date(article.publishedAt), new Date())
+    : formatDate(article.publishedAt)
 
   const cardClassName = [
     'article-card',
@@ -171,7 +168,8 @@ export function ArticleCard({
                 triggerContent={<span aria-hidden="true">▾</span>}
                 triggerClassName="action-btn"
                 disabled={busy}
-                items={DIFFICULTY_MENU_ORDER.map((difficulty) => ({
+                // WHY: 項目と順は難易度の値域が決める。ラベル表は表示名を引くためだけに使う。
+                items={DIFFICULTY_LEVELS.map((difficulty) => ({
                   key: difficulty,
                   label: DIFFICULTY_LABELS[difficulty],
                   onSelect: () => onStar(article.id, difficulty),

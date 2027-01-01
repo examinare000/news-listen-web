@@ -122,6 +122,7 @@ describe('web-rule-catalog-01 classifyEpisode: variant ごとの field の集合
         'kind',
         'id',
         'title',
+        'label',
         'audioUrl',
         'durationSeconds',
         'difficulty',
@@ -136,6 +137,7 @@ describe('web-rule-catalog-01 classifyEpisode: variant ごとの field の集合
     expect(episode).toMatchObject({
       kind: 'playable',
       id: full.id,
+      label: { title: full.title, intro: full.intro },
       audioUrl: full.audioUrl,
       durationSeconds: full.durationSeconds,
       difficulty: full.difficulty,
@@ -145,6 +147,21 @@ describe('web-rule-catalog-01 classifyEpisode: variant ごとの field の集合
       vocabulary: full.vocabulary,
       quiz: full.quiz,
     })
+  })
+
+  test('shared-sync-09: serverPositionRecordedAt があるときだけ Playable にキーが増え、無いとき（undefined を含む）はキーが無い', () => {
+    const base = Object.keys(classifyEpisode(readout())).sort()
+    const withTime = classifyEpisode(readout({ serverPositionRecordedAt: 1_700_000_000_000 }))
+    expect(withTime).toMatchObject({ kind: 'playable', serverPositionRecordedAt: 1_700_000_000_000 })
+    expect(Object.keys(withTime).sort()).toEqual([...base, 'serverPositionRecordedAt'].sort())
+
+    for (const over of [{}, { serverPositionRecordedAt: undefined }]) {
+      expect(Object.keys(classifyEpisode(readout(over))).sort()).toEqual(base)
+    }
+  })
+
+  test('shared-sync-09: 時刻 0 も値として写す（無いことと区別する）', () => {
+    expect(classifyEpisode(readout({ serverPositionRecordedAt: 0 }))).toMatchObject({ serverPositionRecordedAt: 0 })
   })
 
   test('Generating は kind・id・title・difficulty・createdAt だけを持つ', () => {
@@ -249,6 +266,7 @@ describe('playableEpisode: 空の audioUrl は Playable の不変条件の違反
   const input = {
     id: 'p1',
     title: 'T',
+    label: { title: 'T', intro: 'イントロ' },
     audioUrl: AUDIO,
     durationSeconds: 600,
     difficulty: 'toeic_600',

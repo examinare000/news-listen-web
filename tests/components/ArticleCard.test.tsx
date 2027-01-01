@@ -3,21 +3,39 @@ import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import React from 'react'
 import { ArticleCard } from '@/components/ArticleCard'
-import { formatDate, formatRelativeTime } from '@/lib/format'
-import { AppProvider } from '@/contexts/AppContext'
-import type { Article } from '@/types/index'
+import { DIFFICULTY_LABELS } from '@/components/ui/DifficultyBadge'
+import { DIFFICULTY_LEVELS } from '@/lib/shared/difficulty'
+import { formatDate, formatRelativeTime } from '@/lib/presentation/format'
+import { PreferencesProvider } from '@/contexts/PreferencesProvider'
+import type { KeyValueStore } from '@/lib/platform/keyValueStore'
+import type { ArticleCardView } from '@/lib/catalog/application/readModels'
 
-const SAMPLE_ARTICLE: Article = {
+// 設定の保存先は、テストごとに新しい in-memory の KeyValueStore
+const memoryStore = (initial: Record<string, string> = {}): KeyValueStore => {
+  const data = new Map(Object.entries(initial))
+  return {
+    get: (key) => data.get(key) ?? null,
+    set: (key, value) => {
+      data.set(key, value)
+      return true
+    },
+    remove: (key) => {
+      data.delete(key)
+    },
+  }
+}
+
+const SAMPLE_ARTICLE: ArticleCardView = {
   id: 'a1',
   title: 'TypeScript 5.5 Released',
   url: 'https://devblogs.microsoft.com/typescript/typescript-5-5',
   source: 'Microsoft Blog',
   score: 0.85,
-  published_at: '2026-06-10T09:00:00+09:00',
+  publishedAt: '2026-06-10T09:00:00+09:00',
 }
 
 function renderCard(overrides: Partial<{
-  article: Article
+  article: ArticleCardView
   onStar: (id: string) => void
   onDismiss: (id: string) => void
   onUnstar: (id: string) => void
@@ -37,9 +55,9 @@ function renderCard(overrides: Partial<{
   const timeFormat = overrides.timeFormat || 'absolute'
   return {
     ...render(
-      <AppProvider initialState={{ timeFormat }}>
+      <PreferencesProvider store={memoryStore({ time_format: JSON.stringify(timeFormat) })}>
         <ArticleCard {...props} />
-      </AppProvider>
+      </PreferencesProvider>
     ),
     props,
   }
@@ -184,7 +202,7 @@ describe('ArticleCard restyle (design markup)', () => {
   test('renders published date via formatDate in absolute mode (default)', () => {
     renderCard({ timeFormat: 'absolute' })
     expect(
-      screen.getByText(formatDate(SAMPLE_ARTICLE.published_at))
+      screen.getByText(formatDate(SAMPLE_ARTICLE.publishedAt))
     ).toBeInTheDocument()
   })
 
@@ -192,7 +210,7 @@ describe('ArticleCard restyle (design markup)', () => {
     renderCard({ timeFormat: 'relative' })
     // formatRelativeTime with current now will produce relative string
     const now = new Date()
-    const relativeDate = formatRelativeTime(new Date(SAMPLE_ARTICLE.published_at), now)
+    const relativeDate = formatRelativeTime(new Date(SAMPLE_ARTICLE.publishedAt), now)
     expect(screen.getByText(relativeDate)).toBeInTheDocument()
   })
 
@@ -244,6 +262,42 @@ describe('ArticleCard difficulty menu (issue #163)', () => {
     expect(screen.getByRole('menuitem', { name: 'IELTS 7.0' })).toBeInTheDocument()
     expect(screen.getByRole('menuitem', { name: '英検2級' })).toBeInTheDocument()
     expect(screen.getByRole('menuitem', { name: '英検準1級' })).toBeInTheDocument()
+  })
+
+  test('web-acceptance-03/finding-03: メニューの項目と順は、難易度の値域の一覧のとおり', async () => {
+    renderCard()
+    await userEvent.click(screen.getByRole('button', { name: /記事の生成難易度を指定/ }))
+
+    const names = screen.getAllByRole('menuitem').map((item) => item.textContent)
+
+    expect(names).toEqual(DIFFICULTY_LEVELS.map((level) => DIFFICULTY_LABELS[level]))
+    // 上の期待値は値域の一覧と一緒に縮むので、一覧から値が欠けたことはリテラルとの比較で検出する。
+    expect(names).toEqual(['TOEIC 600', 'TOEIC 900', 'IELTS 5.5', 'IELTS 7.0', '英検2級', '英検準1級'])
+  })
+
+  test('web-acceptance-03/finding-03: ラベル表に値域の外の key があっても、メニューは値域の外へ広がらない', async () => {
+    // ArticleCard が module の評価時に一覧を作る形も検出できるように、読み込み直す前に key を足す。
+    vi.resetModules()
+    const { DIFFICULTY_LABELS: labels } = await import('@/components/ui/DifficultyBadge')
+    labels.zz_outside_range = 'ZZ 範囲外'
+    try {
+      const { ArticleCard: FreshArticleCard } = await import('@/components/ArticleCard')
+      const { PreferencesProvider: FreshPreferencesProvider } = await import('@/contexts/PreferencesProvider')
+      const { DIFFICULTY_LEVELS: levels } = await import('@/lib/shared/difficulty')
+      render(
+        <FreshPreferencesProvider store={memoryStore()}>
+          <FreshArticleCard article={SAMPLE_ARTICLE} onStar={vi.fn()} onDismiss={vi.fn()} busy={false} starred={false} />
+        </FreshPreferencesProvider>
+      )
+      await userEvent.click(screen.getByRole('button', { name: /記事の生成難易度を指定/ }))
+
+      const names = screen.getAllByRole('menuitem').map((item) => item.textContent)
+
+      expect(names).toEqual(levels.map((level) => labels[level]))
+      expect(names).not.toContain('ZZ 範囲外')
+    } finally {
+      delete labels.zz_outside_range
+    }
   })
 
   test('Given the plain star button clicked (not the menu), calls onStar with only the id', async () => {

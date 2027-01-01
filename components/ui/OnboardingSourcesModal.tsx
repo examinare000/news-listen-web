@@ -1,9 +1,11 @@
 'use client'
 
 import React, { useState, useEffect } from 'react'
-import { createApiClient, ApiError } from '@/lib/api'
-import { FEATURED_CATEGORIES, FEATURED_CATEGORY_LABELS, groupByCategoryInOrder } from '@/lib/featuredCategories'
-import type { FeaturedSource } from '@/types/index'
+import { useCatalogCommands } from '@/contexts/useCatalogCommands'
+import { useCatalogQueries } from '@/contexts/useCatalogQueries'
+import type { FeaturedSourceView } from '@/lib/catalog/application/readModels'
+import { FEATURED_CATEGORIES, groupByCategoryInOrder } from '@/lib/catalog/domain/featuredCategory'
+import { FEATURED_CATEGORY_LABELS } from '@/lib/catalog/presentation/featuredCategoryLabels'
 import { useFocusTrap } from '@/hooks/useFocusTrap'
 
 interface OnboardingSourcesModalProps {
@@ -18,9 +20,10 @@ interface OnboardingSourcesModalProps {
  * おすすめサイトをワンクリックで即購読でき、「完了」/「スキップ」で completeOnboarding を呼ぶ。
  */
 export function OnboardingSourcesModal({ onDone }: OnboardingSourcesModalProps) {
-  const client = createApiClient()
+  const queries = useCatalogQueries()
+  const commands = useCatalogCommands()
 
-  const [featured, setFeatured] = useState<FeaturedSource[]>([])
+  const [featured, setFeatured] = useState<ReadonlyArray<FeaturedSourceView>>([])
   const [addedIds, setAddedIds] = useState<Set<string>>(new Set())
   const [subscribingId, setSubscribingId] = useState<string | null>(null)
   const [finishing, setFinishing] = useState(false)
@@ -28,10 +31,10 @@ export function OnboardingSourcesModal({ onDone }: OnboardingSourcesModalProps) 
 
   useEffect(() => {
     let cancelled = false
-    client
-      .getFeaturedSources()
-      .then((data) => {
-        if (!cancelled) setFeatured(data.sites)
+    queries.getFeaturedSources()
+      .then((result) => {
+        if (cancelled) return
+        setFeatured(result.ok ? result.value : [])
       })
       .catch(() => {
         if (!cancelled) setFeatured([])
@@ -39,18 +42,22 @@ export function OnboardingSourcesModal({ onDone }: OnboardingSourcesModalProps) 
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [queries])
 
-  async function handleSubscribe(site: FeaturedSource) {
+  async function handleSubscribe(site: FeaturedSourceView) {
     setSubscribingId(site.id)
     try {
-      await client.addSource(site.name, site.url)
-      setAddedIds((prev) => new Set(prev).add(site.id))
-    } catch (err) {
-      // 既に登録済み（409）も「追加済み」として扱う
-      if (err instanceof ApiError && err.status === 409) {
-        setAddedIds((prev) => new Set(prev).add(site.id))
+      const result = await commands.subscribeFeatured(site.name, site.url)
+      if (!result.ok) {
+        // 既に登録済みも「追加済み」として扱う
+        if (result.failure.kind === 'already_registered') {
+          setAddedIds((prev) => new Set(prev).add(site.id))
+        }
+        return
       }
+      setAddedIds((prev) => new Set(prev).add(site.id))
+    } catch {
+      // 例外は従来どおり何もしない
     } finally {
       setSubscribingId(null)
     }
@@ -59,9 +66,10 @@ export function OnboardingSourcesModal({ onDone }: OnboardingSourcesModalProps) 
   async function handleFinish() {
     setFinishing(true)
     try {
-      await client.completeOnboarding()
+      // 完了フラグの保存に失敗してもフィードへは進ませる（次回再表示されるだけ）ので、結果も例外も見ない。
+      await commands.completeOnboarding()
     } catch {
-      // 完了フラグの保存に失敗してもフィードへは進ませる（次回再表示されるだけ）
+      // 上のコメントのとおり
     } finally {
       onDone()
     }
@@ -115,10 +123,10 @@ export function OnboardingSourcesModal({ onDone }: OnboardingSourcesModalProps) 
                         }}
                       >
                         <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-                          {site.thumbnail_url ? (
+                          {site.thumbnailUrl ? (
                             // eslint-disable-next-line @next/next/no-img-element -- 任意ホストのサムネイルのため next/image の最適化対象外
                             <img
-                              src={site.thumbnail_url}
+                              src={site.thumbnailUrl}
                               alt=""
                               width={24}
                               height={24}

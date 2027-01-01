@@ -3,67 +3,49 @@
 import React, { Suspense, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
-import { useAuth } from '@/contexts/AuthContext'
+import { useAuth } from '@/contexts/AuthProvider'
 import { BrandLogo } from '@/components/ui/BrandLogo'
-import { ApiError } from '@/lib/api'
+import type { ApiFailure } from '@/lib/shared/apiFailure'
+import { validatePassword } from '@/lib/account/domain/password'
+import { normalizeUsername, validateUsername } from '@/lib/account/domain/username'
 
-// WHY: backend の shared/username_policy 相当（招待コード新規登録）。normalize（trim+lowercase）
-// してから検証する — サーバー側の正規化と一致させ、表示前チェックと 409/422 の整合を取る。
-const USERNAME_REGEX = /^[a-z0-9][a-z0-9_-]{2,31}$/
-
-// WHY: backend の shared/password_policy.py と同一規則（components/ui/AccountSection.tsx の
-// バリデーションと同じ意図）。招待制登録フォーム側でも送信前に同じ基準で弾く。
-const PASSWORD_MIN_LENGTH = 12
-
-function countPasswordCharacterClasses(password: string): number {
-  return [
-    /[a-z]/.test(password),
-    /[A-Z]/.test(password),
-    /\d/.test(password),
-    /[^A-Za-z0-9\s]/.test(password),
-  ].filter(Boolean).length
+function usernameErrorMessage(raw: string): string | null {
+  return validateUsername(raw) === 'ok'
+    ? null
+    : 'ユーザーIDは半角英数字・ハイフン・アンダースコアのみ使用可能で、3〜32文字（先頭は英数字）で入力してください'
 }
 
-function validateUsername(raw: string): string | null {
-  const normalized = raw.trim().toLowerCase()
-  if (!USERNAME_REGEX.test(normalized)) {
-    return 'ユーザーIDは半角英数字・ハイフン・アンダースコアのみ使用可能で、3〜32文字（先頭は英数字）で入力してください'
+function passwordErrorMessage(password: string): string | null {
+  const check = validatePassword(password)
+  if (check.ok) return null
+  switch (check.reason) {
+    case 'too_short':
+      return 'パスワードは12文字以上にしてください'
+    case 'too_long':
+      return 'パスワードは20文字以下にしてください'
+    case 'too_few_classes':
+      return '小文字・大文字・数字・記号のうち3種類以上を含めてください'
   }
-  return null
 }
 
-function validatePassword(password: string): string | null {
-  if (password.length < PASSWORD_MIN_LENGTH) {
-    return 'パスワードは12文字以上にしてください'
+function mapRegisterError(failure: ApiFailure): string {
+  switch (failure.kind) {
+    case 'validation':
+      if (failure.reason === 'rule') return '招待コードが無効または期限切れです'
+      return failure.detail || '入力内容をご確認ください'
+    case 'conflict':
+      return 'このユーザーIDは使用できません'
+    case 'forbidden':
+      return '現在、新規登録は受け付けていません'
+    case 'rate_limited':
+      return '試行回数が上限に達しました。しばらくしてからお試しください'
+    default:
+      return '登録に失敗しました'
   }
-  if (countPasswordCharacterClasses(password) < 3) {
-    return '小文字・大文字・数字・記号のうち3種類以上を含めてください'
-  }
-  return null
-}
-
-function mapRegisterError(err: unknown): string {
-  if (err instanceof ApiError) {
-    switch (err.status) {
-      case 400:
-        return '招待コードが無効または期限切れです'
-      case 409:
-        return 'このユーザーIDは使用できません'
-      case 403:
-        return '現在、新規登録は受け付けていません'
-      case 429:
-        return '試行回数が上限に達しました。しばらくしてからお試しください'
-      case 422:
-        return err.detail || '入力内容をご確認ください'
-      default:
-        return '登録に失敗しました'
-    }
-  }
-  return '登録に失敗しました'
 }
 
 function SignupForm() {
-  const { register, status } = useAuth()
+  const { register, view } = useAuth()
   const router = useRouter()
   const searchParams = useSearchParams()
 
@@ -77,7 +59,7 @@ function SignupForm() {
   const [submitError, setSubmitError] = useState('')
   const [submitting, setSubmitting] = useState(false)
 
-  // WHY: register() 成功時にも status が 'authenticated' へ変わり、下の「既にログイン済み」
+  // WHY: register() 成功時にも認証状態が 'authenticated' へ変わり、下の「既にログイン済み」
   // 効果と競合するレースがあった（実ブラウザで発現・単体テストでは再現しなかった）。
   // register 経由の遷移は handleSubmit 内で明示的に '/'（root gate 経由）へ replace するため、
   // このフラグでその瞬間だけ下の効果の自動 /feed 遷移を抑止する。
@@ -91,23 +73,23 @@ function SignupForm() {
 
   // 既にログイン済み（＝このフォーム経由ではなく元から有効なセッション）ならフィード側へ。
   useEffect(() => {
-    if (status === 'authenticated' && !justRegisteredRef.current) {
+    if (view.status === 'authenticated' && !justRegisteredRef.current) {
       router.replace('/feed')
     }
-  }, [status, router])
+  }, [view.status, router])
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
     setFieldError('')
     setSubmitError('')
 
-    const normalizedUsername = username.trim().toLowerCase()
-    const usernameError = validateUsername(normalizedUsername)
+    const normalizedUsername = normalizeUsername(username)
+    const usernameError = usernameErrorMessage(normalizedUsername)
     if (usernameError) {
       setFieldError(usernameError)
       return
     }
-    const passwordError = validatePassword(password)
+    const passwordError = passwordErrorMessage(password)
     if (passwordError) {
       setFieldError(passwordError)
       return
@@ -120,21 +102,27 @@ function SignupForm() {
     setSubmitting(true)
     try {
       justRegisteredRef.current = true
-      await register({
+      const result = await register({
         invite_code: inviteCode.trim() || undefined,
         username: normalizedUsername,
         password,
         display_name: displayName.trim() || undefined,
       })
+      if (!result.ok) {
+        justRegisteredRef.current = false
+        setSubmitError(mapRegisterError(result.failure))
+        setSubmitting(false)
+        return
+      }
       router.replace('/')
-    } catch (err) {
+    } catch {
       justRegisteredRef.current = false
-      setSubmitError(mapRegisterError(err))
+      setSubmitError('登録に失敗しました')
       setSubmitting(false)
     }
   }
 
-  if (status === 'authenticated') {
+  if (view.status === 'authenticated') {
     // /feed への replace 待ち。フォームの二重表示・二重送信を避けるため何も描画しない。
     return null
   }
@@ -206,7 +194,7 @@ function SignupForm() {
               onChange={(e) => setPassword(e.target.value)}
               disabled={submitting}
             />
-            <p className="form-hint">12文字以上・小文字/大文字/数字/記号のうち3種類以上</p>
+            <p className="form-hint">12〜20文字・小文字/大文字/数字/記号のうち3種類以上</p>
           </div>
 
           <div className="form-field">

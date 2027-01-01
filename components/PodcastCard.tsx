@@ -1,29 +1,31 @@
 import React from 'react'
 import Link from 'next/link'
-import type { Podcast } from '@/types/index'
 import { DifficultyBadge } from '@/components/ui/DifficultyBadge'
 import { StatusBadge } from '@/components/ui/StatusBadge'
-import { formatDuration, formatDate } from '@/lib/format'
+import { formatDuration, formatDate } from '@/lib/presentation/format'
+import type { EpisodeCardView } from '@/lib/catalog/application/readModels'
+import { failureMessage } from '@/lib/catalog/presentation/failureMessage'
 
 interface PodcastCardProps {
-  podcast: Podcast
-  onPlay: (podcast: Podcast) => void
+  // 表示 field も種別（再生可否・失敗の理由）も、呼出元が作ったリードモデルから読む。
+  episode: EpisodeCardView
+  onPlay: (episode: EpisodeCardView) => void
   savedPosition?: number
-  // 再生中判定は親ページの責務（currentPodcast?.id === podcast.id）。
+  // 再生中判定は親ページの責務（nowPlaying()?.episodeId === episode.id）。
   // WHY: Context 非依存の純粋コンポーネントに保ちテストを軽くする（ArticleCard と同方針）
   playing?: boolean
   // 連続再生の導線（issue #81）。親ページがキュー操作を注入する（未指定なら非表示）。
-  onPlayNext?: (podcast: Podcast) => void
-  onAddToQueue?: (podcast: Podcast) => void
+  onPlayNext?: (episode: EpisodeCardView) => void
+  onAddToQueue?: (episode: EpisodeCardView) => void
   // オフライン保存（issue #167）。ダウンロード状態・ハンドラは親ページが注入する
   // （未指定なら非表示。Context 非依存の純粋コンポーネント方針は他の連続再生ボタンと同じ）。
   cached?: boolean
-  onDownload?: (podcast: Podcast) => void
+  onDownload?: (episode: EpisodeCardView) => void
   justCompleted?: boolean
 }
 
 export function PodcastCard({
-  podcast,
+  episode,
   onPlay,
   savedPosition,
   playing = false,
@@ -33,42 +35,48 @@ export function PodcastCard({
   justCompleted = false,
   onDownload,
 }: PodcastCardProps) {
+  const playable = episode.kind === 'playable'
   const hasSavedPosition = typeof savedPosition === 'number' && savedPosition > 0
 
   return (
     <div
       className={`podcast-card ${playing ? 'playing' : ''} ${justCompleted ? 'just-completed' : ''}`.trim()}
-      data-testid={`podcast-card-${podcast.id}`}
+      data-testid={`podcast-card-${episode.id}`}
     >
       <div className="podcast-card-top">
         <div className="podcast-badges">
-          <DifficultyBadge difficulty={podcast.difficulty} />
-          <StatusBadge status={podcast.status} />
-          {podcast.type === 'digest' && <span className="badge">DIGEST</span>}
+          <DifficultyBadge difficulty={episode.difficulty} />
+          <StatusBadge status={episode.kind} />
+          {episode.isDigest && <span className="badge">DIGEST</span>}
         </div>
+        {episode.failureReason !== null && (
+          <p data-testid={`podcast-failure-message-${episode.id}`}>{failureMessage(episode.failureReason)}</p>
+        )}
         {/* 再生ボタンはリンク外に配置し、カード内クリックの伝播も止める
-            （詳細ページ遷移と再生操作を干渉させないため） */}
-        <button
-          type="button"
-          className="podcast-play-btn"
-          aria-label="再生"
-          onClick={(event) => {
-            event.stopPropagation()
-            onPlay(podcast)
-          }}
-        >
-          <svg
-            width="14"
-            height="14"
-            viewBox="0 0 24 24"
-            fill="currentColor"
-            aria-hidden="true"
+            （詳細ページ遷移と再生操作を干渉させないため）。再生できるエピソードにだけ出す */}
+        {playable && (
+          <button
+            type="button"
+            className="podcast-play-btn"
+            aria-label="再生"
+            onClick={(event) => {
+              event.stopPropagation()
+              onPlay(episode)
+            }}
           >
-            <polygon points="5 3 19 12 5 21 5 3" />
-          </svg>
-        </button>
-        {/* 連続再生（issue #81）・オフライン保存（issue #167）の導線。注入時のみ表示。 */}
-        {(onPlayNext || onAddToQueue || onDownload) && (
+            <svg
+              width="14"
+              height="14"
+              viewBox="0 0 24 24"
+              fill="currentColor"
+              aria-hidden="true"
+            >
+              <polygon points="5 3 19 12 5 21 5 3" />
+            </svg>
+          </button>
+        )}
+        {/* 連続再生（issue #81）・オフライン保存（issue #167）の導線。再生できるエピソードで、注入時のみ表示。 */}
+        {playable && (onPlayNext || onAddToQueue || onDownload) && (
           <div className="podcast-queue-actions">
             {onPlayNext && (
               <button
@@ -78,7 +86,7 @@ export function PodcastCard({
                 title="次に再生"
                 onClick={(event) => {
                   event.stopPropagation()
-                  onPlayNext(podcast)
+                  onPlayNext(episode)
                 }}
               >
                 次に再生
@@ -92,7 +100,7 @@ export function PodcastCard({
                 title="キューに追加"
                 onClick={(event) => {
                   event.stopPropagation()
-                  onAddToQueue(podcast)
+                  onAddToQueue(episode)
                 }}
               >
                 ＋キュー
@@ -111,7 +119,7 @@ export function PodcastCard({
                   title="オフライン保存"
                   onClick={(event) => {
                     event.stopPropagation()
-                    onDownload(podcast)
+                    onDownload(episode)
                   }}
                 >
                   オフライン保存
@@ -121,9 +129,9 @@ export function PodcastCard({
         )}
       </div>
 
-      <Link href={`/podcast/${podcast.id}`}>
+      <Link href={`/podcast/${episode.id}`}>
         {/* 80 文字 slice は撤去（CSS の 2 行クランプが代替） */}
-        <p className="podcast-intro">{podcast.japanese_intro_text}</p>
+        <p className="podcast-intro">{episode.intro}</p>
       </Link>
 
       <div className="podcast-footer">
@@ -141,9 +149,9 @@ export function PodcastCard({
               <circle cx="12" cy="12" r="10" />
               <polyline points="12 6 12 12 16 14" />
             </svg>
-            {formatDuration(podcast.duration_seconds)}
+            {formatDuration(episode.durationSeconds)}
           </span>
-          <span>{formatDate(podcast.created_at)}</span>
+          <span>{formatDate(episode.createdAt)}</span>
           {hasSavedPosition && <span>続きから {formatDuration(savedPosition)}</span>}
         </div>
 

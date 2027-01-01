@@ -2,10 +2,15 @@
 
 import React, { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
-import { useAuth } from '@/contexts/AuthContext'
-import { createApiClient } from '@/lib/api'
+import { useAuth } from '@/contexts/AuthProvider'
+import { useAdminCommands } from '@/contexts/useAdminCommands'
+import { useAdminQueries } from '@/contexts/useAdminQueries'
+import { isAdmin } from '@/lib/account/domain/adminAccess'
+import { validatePassword } from '@/lib/account/domain/password'
+import type { UserRole } from '@/lib/account/domain/role'
+import type { AdminUserRow } from '@/lib/admin/application/readModels'
+import { canChangeRole, canDelete } from '@/lib/admin/domain/userGuard'
 import { AdminGate } from '@/components/AdminGate'
-import type { AuthUser, UserRole } from '@/types/index'
 
 // 管理者用ユーザー管理画面。一覧・作成・ロール変更・削除を行う。
 // admin ロール以外には操作 UI を出さない（バックエンドでも require_admin で 403）。
@@ -19,10 +24,11 @@ export default function AdminUsersPage() {
 }
 
 function AdminUsersPanel() {
-  const { user } = useAuth()
-  const client = createApiClient()
+  const { view } = useAuth()
+  const commands = useAdminCommands()
+  const queries = useAdminQueries()
 
-  const [users, setUsers] = useState<AuthUser[]>([])
+  const [users, setUsers] = useState<ReadonlyArray<AdminUserRow>>([])
   const [loadError, setLoadError] = useState('')
 
   // 作成フォーム
@@ -35,12 +41,16 @@ function AdminUsersPanel() {
   const reload = useCallback(async () => {
     setLoadError('')
     try {
-      const res = await client.listUsers()
-      setUsers(res.users)
+      const result = await queries.listUsers()
+      if (!result.ok) {
+        setLoadError('ユーザー一覧の取得に失敗しました')
+        return
+      }
+      setUsers(result.value)
     } catch {
       setLoadError('ユーザー一覧の取得に失敗しました')
     }
-  }, [])
+  }, [queries])
 
   // AdminGate が granted のときだけ mount するため、ロード effect は無条件でよい。
   useEffect(() => {
@@ -50,17 +60,21 @@ function AdminUsersPanel() {
   async function handleCreate(e: React.FormEvent) {
     e.preventDefault()
     setFormError('')
-    if (!newUsername || newPassword.length < 8) {
-      setFormError('ユーザーIDと8文字以上のパスワードを入力してください')
+    if (!newUsername || !validatePassword(newPassword).ok) {
+      setFormError('ユーザーIDと12〜20文字のパスワードを入力してください')
       return
     }
     try {
-      await client.createUser({
+      const result = await commands.createUser({
         username: newUsername,
         password: newPassword,
-        display_name: newDisplayName || undefined,
+        displayName: newDisplayName || undefined,
         role: newRole,
       })
+      if (!result.ok) {
+        setFormError('ユーザー作成に失敗しました（既に存在する可能性があります）')
+        return
+      }
       setNewUsername('')
       setNewPassword('')
       setNewDisplayName('')
@@ -73,17 +87,25 @@ function AdminUsersPanel() {
 
   async function handleDelete(username: string) {
     try {
-      await client.deleteUser(username)
+      const result = await commands.deleteUser(username)
+      if (!result.ok) {
+        setLoadError(`${username} の削除に失敗しました`)
+        return
+      }
       await reload()
     } catch {
       setLoadError(`${username} の削除に失敗しました`)
     }
   }
 
-  async function handleToggleRole(target: AuthUser) {
-    const nextRole: UserRole = target.role === 'admin' ? 'user' : 'admin'
+  async function handleToggleRole(target: AdminUserRow) {
+    const nextRole: UserRole = isAdmin(target) ? 'user' : 'admin'
     try {
-      await client.updateUser(target.username, { role: nextRole })
+      const result = await commands.updateUser(target.username, { role: nextRole })
+      if (!result.ok) {
+        setLoadError(`${target.username} のロール変更に失敗しました`)
+        return
+      }
       await reload()
     } catch {
       setLoadError(`${target.username} のロール変更に失敗しました`)
@@ -117,7 +139,7 @@ function AdminUsersPanel() {
             <input
               className="form-input"
               type="password"
-              placeholder="パスワード（8文字以上）"
+              placeholder="パスワード（12〜20文字）"
               autoComplete="new-password"
               value={newPassword}
               onChange={(e) => setNewPassword(e.target.value)}
@@ -158,22 +180,22 @@ function AdminUsersPanel() {
               <li key={u.username} className="settings-row">
                 <div>
                   <div className="settings-row-label">
-                    {u.display_name}（{u.username}）
+                    {u.displayName}（{u.username}）
                   </div>
                   <div className="settings-row-desc">ロール: {u.role}</div>
                 </div>
                 <div style={{ display: 'flex', gap: 8 }}>
                   {/* 自分自身のロール変更・削除はさせない（自己ロックアウト防止。サーバー側でも
                       最後の admin は 409 で保護される） */}
-                  {u.username !== user?.username && (
-                    <>
-                      <button className="btn btn-ghost" onClick={() => handleToggleRole(u)} aria-label={`${u.username} のロールを変更`}>
-                        {u.role === 'admin' ? 'user へ' : 'admin へ'}
-                      </button>
-                      <button className="btn btn-ghost" onClick={() => handleDelete(u.username)} aria-label={`${u.username} を削除`}>
-                        削除
-                      </button>
-                    </>
+                  {canChangeRole(view.subject, u) && (
+                    <button className="btn btn-ghost" onClick={() => handleToggleRole(u)} aria-label={`${u.username} のロールを変更`}>
+                      {isAdmin(u) ? 'user へ' : 'admin へ'}
+                    </button>
+                  )}
+                  {canDelete(view.subject, u) && (
+                    <button className="btn btn-ghost" onClick={() => handleDelete(u.username)} aria-label={`${u.username} を削除`}>
+                      削除
+                    </button>
                   )}
                 </div>
               </li>

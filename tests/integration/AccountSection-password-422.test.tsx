@@ -1,29 +1,23 @@
 import { describe, test, beforeEach, vi } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render as rtlRender, screen, waitFor } from '@testing-library/react'
+import type { RenderOptions } from '@testing-library/react'
+import type { ReactElement } from 'react'
+import { ApiClientProvider } from '@/contexts/ApiClientProvider'
 import userEvent from '@testing-library/user-event'
 import React from 'react'
 import { AccountSection } from '@/components/ui/AccountSection'
 
+const render = (ui: ReactElement, options?: Omit<RenderOptions, 'wrapper'>) =>
+  rtlRender(ui, { wrapper: ApiClientProvider, ...options })
+
 // ── グローバルモック（lib/api は実装を使う） ────────────────────────────
 
-// AppContext mock
-vi.mock('@/contexts/AppContext', () => ({
-  useApp: vi.fn(() => ({
-    state: {
-      baseUrl: 'https://api.example.com',
-      apiKey: 'test-key',
-      isRestoring: false,
-    },
-    dispatch: vi.fn(),
-  })),
-}))
-
-// AuthContext mock
+// AuthProvider mock
 const mockLogout = vi.fn()
 const mockRefreshMe = vi.fn()
-vi.mock('@/contexts/AuthContext', () => ({
+vi.mock('@/contexts/AuthProvider', () => ({
   useAuth: vi.fn(() => ({
-    user: { username: 'alice', role: 'user' as const, display_name: 'Alice' },
+    view: { status: 'authenticated', subject: { username: 'alice', role: 'user' as const, displayName: 'Alice' } },
     logout: mockLogout,
     refreshMe: mockRefreshMe,
     loginWithPasskey: vi.fn(),
@@ -31,18 +25,15 @@ vi.mock('@/contexts/AuthContext', () => ({
 }))
 
 // passkey.ts mock
-vi.mock('@/lib/passkey', () => ({
+vi.mock('@/lib/account/application/passkey', () => ({
   registerPasskey: vi.fn(),
   loginWithPasskey: vi.fn(),
 }))
 
 // createRealWebAuthnBrowserPort mock
-vi.mock('@/lib/webauthnBrowserPort', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@/lib/webauthnBrowserPort')>()
-  return {
-    ...actual,
-    createRealWebAuthnBrowserPort: () => actual.createFakeWebAuthnBrowserPort(),
-  }
+vi.mock('@/lib/platform/webauthn', async () => {
+  const { createFakeWebAuthnBrowserPort } = await import('../helpers/fakeWebAuthnBrowserPort')
+  return { createRealWebAuthnBrowserPort: () => createFakeWebAuthnBrowserPort() }
 })
 
 // next/link mock
